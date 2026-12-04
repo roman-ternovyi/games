@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=1">
+  <link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
   <div id="app">
@@ -25,9 +25,12 @@
       <button id="soundBtn" class="icon-btn" aria-label="Sound"></button>
     </header>
     <div id="score">0</div>
+    <div id="combo"><b id="comboNum"></b><span id="comboLbl"></span></div>
     <div id="meter"><i id="meterFill"></i></div>
     <div id="hint" class="hidden"></div>
+    <div id="pop"></div>
     <div id="flash"></div>
+    <div id="danger"></div>
   </div>
   <div id="overlay" class="hidden"><div class="card" id="card"></div></div>
   <div id="loadErr" class="hidden"></div>
@@ -42,7 +45,7 @@
       e.classList.remove('hidden');
     }, 10000);
   </script>
-  <script src="js/engine.js?v=1"></script>
-  <script type="module" src="js/main.js?v=1"></script>
+  <script src="js/engine.js?v=2"></script>
+  <script type="module" src="js/main.js?v=2"></script>
 </body>
 </html>
