@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1440">
+  <title>Ігри</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg1: #2a1f66;
+      --bg2: #120d2e;
+      --ink: #ffffff;
+      --muted: rgba(255, 255, 255, 0.68);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      font-family: 'Nunito', system-ui, -apple-system, 'Segoe UI', sans-serif;
+      font-weight: 800;
+      color: var(--ink);
+      background: radial-gradient(120% 70% at 50% 0%, var(--bg1) 0%, var(--bg2) 70%) fixed;
+      background-color: var(--bg2);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    main {
+      max-width: 520px;
+      margin: 0 auto;
+      padding: calc(var(--safe-top) + 26px) 16px calc(var(--safe-bottom) + 28px);
+    }
+    header { text-align: center; margin-bottom: 22px; }
+    header h1 { margin: 0; font-size: 34px; font-weight: 900; letter-spacing: 0.5px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 16px; font-weight: 700; }
+    .games { display: grid; gap: 16px; }
+    .game {
+      position: relative;
+      display: grid;
+      grid-template-columns: 112px 1fr;
+      gap: 14px;
+      align-items: center;
+      padding: 14px;
+      border-radius: 26px;
+      color: #fff;
+      text-decoration: none;
+      background: linear-gradient(135deg, var(--c1), var(--c2));
+      box-shadow: 0 10px 0 rgba(0, 0, 0, 0.22), 0 18px 36px rgba(0, 0, 0, 0.3);
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      overflow: hidden;
+    }
+    .game:active { transform: translateY(6px); box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22), 0 10px 20px rgba(0, 0, 0, 0.3); }
+    .game::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 45%);
+      pointer-events: none;
+    }
+    .art {
+      width: 112px;
+      height: 112px;
+      border-radius: 20px;
+      background: rgba(255, 255, 255, 0.16);
+      display: grid;
+      place-items: center;
+    }
+    .art svg { width: 96px; height: 96px; }
+    .info h2 { margin: 0 0 4px; font-size: 24px; font-weight: 900; line-height: 1.1; }
+    .info p { margin: 0 0 10px; font-size: 14px; font-weight: 700; line-height: 1.3; color: rgba(255, 255, 255, 0.9); }
+    .meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .lvl {
+      font-size: 13px;
+      font-weight: 900;
+      padding: 4px 10px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.2);
+      white-space: nowrap;
+    }
+    .lvl:empty { visibility: hidden; }
+    .play {
+      font-size: 16px;
+      font-weight: 900;
+      padding: 8px 16px;
+      border-radius: 14px;
+      background: #fff;
+      color: var(--c2);
+      box-shadow: 0 3px 0 rgba(0, 0, 0, 0.2);
+      white-space: nowrap;
+    }
+    .new {
+      position: absolute;
+      top: 10px;
+      right: -30px;
+      transform: rotate(35deg);
+      background: #ffd23f;
+      color: #3a2a00;
+      font-size: 11px;
+      font-weight: 900;
+      padding: 3px 34px;
+      letter-spacing: 0.5px;
+    }
+    footer { margin-top: 26px; text-align: center; color: var(--muted); font-size: 13px; font-weight: 700; }
+    @media (max-width: 360px) {
+      .game { grid-template-columns: 88px 1fr; }
+      .art { width: 88px; height: 88px; }
+      .art svg { width: 74px; height: 74px; }
+      .info h2 { font-size: 21px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 data-t="title">Ігри</h1>
+      <p data-t="sub">Обери гру</p>
+    </header>
+    <section class="games" id="games"></section>
+    <footer data-t="foot">Прогрес зберігається в Telegram</footer>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+      var tg = window.Telegram && window.Telegram.WebApp;
+      function tgv(v) { try { return !!(tg && tg.isVersionAtLeast && tg.isVersionAtLeast(v)); } catch (e) { return false; } }
+      var inTG = !!(tg && tg.initData);
+
+      var lang = '';
+      try { lang = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || navigator.language || ''; } catch (e) { /* none */ }
+      var q = (location.search.match(/[?&]lang=(\w+)/) || [])[1];
+      if (q) lang = q;
+      var en = /^en/i.test(lang);
+      document.documentElement.lang = en ? 'en' : 'uk';
+
+      var T = en
+        ? { title: 'Games', sub: 'Pick a game', foot: 'Progress is saved in Telegram', play: 'Play', level: 'Level', isNew: 'NEW' }
+        : { title: 'Ігри', sub: 'Обери гру', foot: 'Прогрес зберігається в Telegram', play: 'Грати', level: 'Рівень', isNew: 'НОВА' };
+      if (!inTG) T.foot = en ? 'Progress is saved on this device' : 'Прогрес зберігається на цьому пристрої';
+
+      // To add a game: put it in its own folder and add one entry here.
+      var GAMES = [
+        {
+          dir: 'breakthrough/', save: 'breakthrough_v1', isNew: true,
+          c1: '#ff5f8a', c2: '#7a3cff',
+          title: { uk: 'Прорив', en: 'Breakthrough' },
+          text: { uk: 'Тримай палець – кулька пробиває вежу. Чорних дисків не чіпай!', en: 'Hold to smash the ball through the tower. Avoid the black discs!' },
+          art: '<svg viewBox="0 0 120 120"><rect x="54" y="6" width="12" height="110" rx="6" fill="#efeaff"/>' +
+            '<ellipse cx="60" cy="46" rx="48" ry="11" fill="#ff8a65"/><ellipse cx="60" cy="43" rx="48" ry="11" fill="#ffb199"/>' +
+            '<path d="M60 43 L106 39 A48 11 0 0 1 98 49 Z" fill="#25222e"/>' +
+            '<ellipse cx="60" cy="76" rx="48" ry="11" fill="#2ea7ff"/><ellipse cx="60" cy="73" rx="48" ry="11" fill="#8fd3ff"/>' +
+            '<ellipse cx="60" cy="105" rx="48" ry="11" fill="#ffd23f"/><ellipse cx="60" cy="102" rx="48" ry="11" fill="#ffe788"/>' +
+            '<circle cx="60" cy="24" r="12" fill="#ff3d6e"/><circle cx="56" cy="20" r="3.5" fill="#fff" opacity=".85"/></svg>'
+        },
+        {
+          dir: 'bbq/', save: 'grill_master_v1',
+          c1: '#ff9a3c', c2: '#b8321a',
+          title: { uk: 'Гриль-Майстер', en: 'Grill Master' },
+          text: { uk: 'Збирай шашлики на тарілки: три однакові – замовлення готове.', en: 'Collect skewers onto plates: three of a kind fill an order.' },
+          art: '<svg viewBox="0 0 120 120"><rect x="10" y="78" width="100" height="14" rx="7" fill="#3a2014"/>' +
+            '<g stroke="#e9d3b0" stroke-width="4" stroke-linecap="round"><line x1="22" y1="96" x2="44" y2="18"/><line x1="52" y1="98" x2="66" y2="14"/><line x1="82" y1="96" x2="94" y2="20"/></g>' +
+            '<g><circle cx="38" cy="38" r="9" fill="#8d3b1f"/><circle cx="34" cy="54" r="9" fill="#d84a2b"/><circle cx="30" cy="70" r="9" fill="#8d3b1f"/></g>' +
+            '<g><circle cx="63" cy="32" r="9" fill="#ffc83d"/><circle cx="61" cy="48" r="9" fill="#5cb85c"/><circle cx="58" cy="64" r="9" fill="#ffc83d"/></g>' +
+            '<g><circle cx="91" cy="38" r="9" fill="#f08a5d"/><circle cx="89" cy="54" r="9" fill="#f08a5d"/><circle cx="87" cy="70" r="9" fill="#f08a5d"/></g>' +
+            '<path d="M24 104 q6 -8 0 -14 M60 106 q6 -8 0 -14 M96 104 q6 -8 0 -14" stroke="#ff7a1a" stroke-width="3" fill="none" stroke-linecap="round"/></svg>'
+        }
+      ];
+
+      document.querySelectorAll('[data-t]').forEach(function (el) { el.textContent = T[el.getAttribute('data-t')]; });
+      document.title = T.title;
+
+      var list = document.getElementById('games');
+      GAMES.forEach(function (g) {
+        var a = document.createElement('a');
+        a.className = 'game';
+        a.href = g.dir;
+        a.style.setProperty('--c1', g.c1);
+        a.style.setProperty('--c2', g.c2);
+        a.innerHTML = '<div class="art">' + g.art + '</div>' +
+          '<div class="info"><h2></h2><p></p><div class="meta"><span class="lvl" data-save="' + g.save + '"></span><span class="play"></span></div></div>' +
+          (g.isNew ? '<span class="new">' + T.isNew + '</span>' : '');
+        a.querySelector('h2').textContent = en ? g.title.en : g.title.uk;
+        a.querySelector('p').textContent = en ? g.text.en : g.text.uk;
+        a.querySelector('.play').textContent = T.play;
+        a.addEventListener('click', function () {
+          try { if (inTG && tgv('6.1')) tg.HapticFeedback.impactOccurred('light'); } catch (e) { /* no haptics */ }
+        });
+        list.appendChild(a);
+      });
+
+      // Show the saved level of each game: localStorage first, then Telegram CloudStorage.
+      function showLevel(key, raw) {
+        var lv = 0;
+        try { lv = (JSON.parse(raw || 'null') || {}).level || 0; } catch (e) { /* bad data */ }
+        var el = document.querySelector('[data-save="' + key + '"]');
+        if (el && lv > (parseInt(el.getAttribute('data-lv') || '0', 10))) {
+          el.setAttribute('data-lv', lv);
+          el.textContent = T.level + ' ' + lv;
+        }
+      }
+      var keys = GAMES.map(function (g) { return g.save; });
+      keys.forEach(function (k) { try { showLevel(k, localStorage.getItem(k)); } catch (e) { /* private mode */ } });
+      if (inTG && tgv('6.9') && tg.CloudStorage) {
+        try {
+          tg.CloudStorage.getItems(keys, function (err, vals) {
+            if (err || !vals) return;
+            keys.forEach(function (k) { showLevel(k, vals[k]); });
+          });
+        } catch (e) { /* offline */ }
+      }
+
+      if (tg) {
+        try { tg.ready(); } catch (e) { /* not in Telegram */ }
+        try { tg.expand(); } catch (e) { /* old client */ }
+        try { if (tgv('6.1')) tg.BackButton.hide(); } catch (e) { /* old client */ }
+        try { if (tgv('6.9')) { tg.setHeaderColor('#231a58'); tg.setBackgroundColor('#120d2e'); } } catch (e) { /* old client */ }
+      }
+    })();
+  </script>
+</body>
+</html>

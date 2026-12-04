@@ -54,7 +54,7 @@
     winTitle: 'Смачного!', winSub: function (n) { return 'Рівень ' + n + ' пройдено'; }, next: 'Далі',
     loseTitle: 'Решітка повна!', loseSub: 'Ходів немає. Візьми підказку або почни рівень знову.', retry: 'Почати знову',
     pause: 'Пауза', resume: 'Продовжити', restart: 'Почати рівень знову', sound: 'Звук', haptics: 'Вібрація', on: 'Увімк.', off: 'Вимк.',
-    howto: 'Як грати', ok: 'Зрозуміло', noCoins: 'Не вистачає монет', noUndo: 'Нема що скасувати', maxSlots: 'Більше місць не можна',
+    howto: 'Як грати', games: 'Усі ігри', ok: 'Зрозуміло', noCoins: 'Не вистачає монет', noUndo: 'Нема що скасувати', maxSlots: 'Більше місць не можна',
     noChef: 'Зараз немає замовлення для кухаря', tutorial: 'Торкнись шашлика, який є в замовленні',
     locked: 'Спочатку звільни гриль', conveyor: 'Конвеєр! Грилі рухаються',
     newMode: 'Новинка!',
@@ -85,7 +85,7 @@
     winTitle: 'Delicious!', winSub: function (n) { return 'Level ' + n + ' complete'; }, next: 'Next',
     loseTitle: 'Rack is full!', loseSub: 'No moves left. Use a helper or restart the level.', retry: 'Restart',
     pause: 'Pause', resume: 'Resume', restart: 'Restart level', sound: 'Sound', haptics: 'Vibration', on: 'On', off: 'Off',
-    howto: 'How to play', ok: 'Got it', noCoins: 'Not enough coins', noUndo: 'Nothing to undo', maxSlots: 'No more slots',
+    howto: 'How to play', games: 'All games', ok: 'Got it', noCoins: 'Not enough coins', noUndo: 'Nothing to undo', maxSlots: 'No more slots',
     noChef: 'No order for the chef right now', tutorial: 'Tap a skewer that is in an order',
     locked: 'Empty the grill first', conveyor: 'Conveyor! The grills move',
     newMode: 'New!',
@@ -972,7 +972,9 @@
       '<p>' + T.subtitle + '</p>' +
       '<span class="start-lvl">' + T.level + ' ' + Save.data.level + '</span>' +
       '<button class="btn orange" data-act="play">' + T.play + '</button>' +
-      '<button class="btn plain small" data-act="howto">' + T.howto + '</button>');
+      '<button class="btn plain small" data-act="howto">' + T.howto + '</button>' +
+      (inTG ? '' : '<button class="btn plain small" data-act="hub">' + T.games + '</button>'));
+    showBack();
   }
 
   function showHowto(back) {
@@ -1040,7 +1042,14 @@
     }, 500);
   }
 
+  // The games hub lives one folder up (index.html of the games repo).
+  function goHub() { location.href = '../'; }
+
   function onBack() {
+    if (screen === 'start') {
+      if (document.querySelector('#card [data-act="back-start"]')) showStart(); else goHub();
+      return;
+    }
     if (screen !== 'game') return;
     if (paused) { paused = false; hideOverlay(); }
   }
@@ -1053,6 +1062,7 @@
     Hap.impact('light');
     if (act === 'play') startLevel(Save.data.level);
     else if (act === 'howto') showHowto('back-start');
+    else if (act === 'hub') goHub();
     else if (act === 'back-start') showStart();
     else if (act === 'howto-pause') showHowto('back-pause');
     else if (act === 'back-pause') { paused = false; showPause(); }
