@@ -19,7 +19,11 @@
     V_FIRE: 9.6,       // downward speed in fire mode
     FIRE_RINGS: 18,    // rings smashed in a row that fill the fire meter
     FIRE_TIME: 1.1,    // seconds of fire mode (about 17 rings)
-    METER_DECAY: 0.45  // meter loss per second while the player does not hold
+    METER_DECAY: 0.45, // meter loss per second while the player does not hold
+    // A held ball that lands on black rests there this long before it breaks. A ring passes
+    // every 76 ms, but a finger needs more to let go (reaction plus touch lag), so a player
+    // who lets go a moment late still bounces.
+    GRACE: 0.15
   };
 
   // ---------- random ----------
@@ -184,6 +188,7 @@
       vy: 0,
       top: 0,          // index of the first ring that is still whole
       hold: false,
+      danger: 0,       // seconds left while the held ball rests on black (see C.GRACE)
       fire: false,
       fireT: 0,
       meter: 0,
@@ -213,6 +218,24 @@
       s.hold = hold;
       if (!hold) s.combo = 0;
     }
+    if (s.danger > 0) {
+      var under = segIndexAt(def, s.top, s.t);
+      var onBlack = def.rings[s.top].segs[under] === 1;
+      s.y = ringTop(s.top) + C.BALL_R;
+      if (!hold) {
+        s.danger = 0; s.vy = C.V_BOUNCE;
+        ev.push({ type: 'bounce', ring: s.top, seg: under, black: onBlack, saved: true });
+        return ev;
+      }
+      if (onBlack) {
+        s.danger -= dt;
+        if (s.danger > 1e-9) return ev;
+        s.danger = 0; s.vy = 0; s.alive = false;
+        ev.push({ type: 'die', ring: s.top, seg: under });
+        return ev;
+      }
+      s.danger = 0;   // the ring turned a coloured segment under the ball: smash on
+    }
     if (hold) s.vy = -(s.fire ? C.V_FIRE : C.V_HOLD);
     else s.vy -= C.G * dt;
     var ny = s.y + s.vy * dt;
@@ -233,8 +256,14 @@
         return ev;
       }
       if (black && !s.fire) {
-        s.y = top + C.BALL_R; s.vy = 0; s.alive = false;
-        ev.push({ type: 'die', ring: s.top, seg: seg });
+        s.y = top + C.BALL_R; s.vy = 0;
+        if (C.GRACE > 0) {
+          s.danger = C.GRACE;
+          ev.push({ type: 'danger', ring: s.top, seg: seg });
+        } else {
+          s.alive = false;
+          ev.push({ type: 'die', ring: s.top, seg: seg });
+        }
         return ev;
       }
       s.combo++;
@@ -254,14 +283,14 @@
   // ---------- bot (tests and tuning) ----------
   function cloneState(s) { var c = {}; for (var k in s) c[k] = s[k]; return c; }
 
-  // True when holding for `window` seconds (and then letting go) does not hit black.
+  // True when holding for `window` seconds (and then letting go) does not touch black.
   // window models a human who cannot let go faster than that after pressing.
   function safeToHold(s, window, dt) {
     var c = cloneState(s);
     var steps = Math.max(1, Math.ceil(window / dt));
     for (var i = 0; i < steps; i++) {
       step(c, dt, true);
-      if (!c.alive) return false;
+      if (!c.alive || c.danger > 0) return false;
       if (c.won) return true;
     }
     return true;
@@ -272,10 +301,15 @@
     var dt = opts.dt || 1 / 60;
     var limit = opts.limit || 600;
     var s = createGame(opts.def || generateLevel(n));
-    var holdUntil = -1;
+    var react = opts.react || 0;   // the bot cannot let go sooner than this after pressing
+    var late = opts.late || 0;     // the bot lets go this long after it decides to
+    var holdUntil = -1, letGoAt = -1, hold = false;
     while (s.t < limit && s.alive && !s.won) {
-      var hold = s.t < holdUntil || safeToHold(s, opts.react || 0, dt);
-      if (hold && s.t >= holdUntil) holdUntil = s.t + (opts.react || 0);
+      var want = s.t < holdUntil || safeToHold(s, react, dt);
+      if (want && s.t >= holdUntil) holdUntil = s.t + react;
+      if (want) letGoAt = -1;
+      else if (hold && letGoAt < 0) letGoAt = s.t + late;
+      hold = want || (hold && s.t < letGoAt - 1e-9);
       step(s, dt, hold);
     }
     return { won: s.won, alive: s.alive, time: Math.round(s.t * 10) / 10, score: s.score, top: s.top, count: s.def.count };

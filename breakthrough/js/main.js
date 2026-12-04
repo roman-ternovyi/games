@@ -45,6 +45,15 @@ const Hap = {
       else if (navigator.vibrate) navigator.vibrate(style === 'heavy' ? 30 : 6);
     } catch (e) { /* no haptics */ }
   },
+  // A soft tick: the press registered.
+  tick() {
+    if (!Save.data.haptics) return;
+    this.last = performance.now();
+    try {
+      if (inTG && tgv('6.1')) tg.HapticFeedback.selectionChanged();
+      else if (navigator.vibrate) navigator.vibrate(4);
+    } catch (e) { /* no haptics */ }
+  },
   notify(type) {
     if (!Save.data.haptics) return;
     try {
@@ -58,7 +67,7 @@ const Hap = {
 const UK = {
   title: 'Прорив',
   tagline: 'Пробий вежу до самого низу',
-  rules: 'Тримай палець на екрані – кулька пробиває кольорові диски. <b>Чорні не чіпай!</b> Довгий прорив запалює кульку: вогняна кулька пробиває навіть чорне.',
+  rules: 'Тримай палець на екрані – кулька пробиває кольорові диски. <b>Чорні не чіпай!</b> Зачепила чорне – швидко відпусти. Довгий прорив запалює кульку: вогняна кулька пробиває навіть чорне.',
   play: 'Грати',
   level: 'Рівень',
   best: 'Рекорд',
@@ -69,12 +78,14 @@ const UK = {
   next: 'Далі',
   newBest: 'Новий рекорд!',
   score: 'Очки',
-  games: 'Усі ігри'
+  games: 'Усі ігри',
+  saved: 'Ледь-ледь!',
+  combo: 'комбо'
 };
 const EN = {
   title: 'Breakthrough',
   tagline: 'Smash the tower to the bottom',
-  rules: 'Hold your finger on the screen and the ball smashes coloured discs. <b>Avoid the black ones!</b> A long smash sets the ball on fire: a fireball breaks even black discs.',
+  rules: 'Hold your finger on the screen and the ball smashes coloured discs. <b>Avoid the black ones!</b> Touched black? Let go fast. A long smash sets the ball on fire: a fireball breaks even black discs.',
   play: 'Play',
   level: 'Level',
   best: 'Best',
@@ -85,7 +96,9 @@ const EN = {
   next: 'Next',
   newBest: 'New best!',
   score: 'Score',
-  games: 'All games'
+  games: 'All games',
+  saved: 'Close one!',
+  combo: 'combo'
 };
 let langCode = '';
 try { langCode = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || navigator.language || ''; } catch (e) { /* none */ }
@@ -168,6 +181,9 @@ const Sfx = {
     src.start(t); src.stop(t + dur + 0.02);
   },
   bounce() { this.tone(150, 0.12, 'sine', 0.22, 70); },
+  press() { this.tone(520, 0.05, 'sine', 0.06, 360); },
+  danger() { this.tone(120, 0.16, 'square', 0.1, 85); this.noise(0.08, 300, 0.22, 0.8); },
+  saved() { this.tone(440, 0.09, 'triangle', 0.14, 880); this.tone(660, 0.12, 'triangle', 0.1, 1320, 0.07); },
   smash(combo, fire) {
     const semi = Math.min(combo, 26);
     const f = 330 * Math.pow(2, semi / 12);
@@ -207,8 +223,12 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setClearColor(0x000000, 0);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(52, 1, 0.1, 120);
-scene.add(new THREE.AmbientLight(0xffffff, 1.35));
+const FOV = 52;
+const camera = new THREE.PerspectiveCamera(FOV, 1, 0.1, 120);
+// Lower rings fade into the background colour: depth without extra draw calls.
+scene.fog = new THREE.Fog(0x5b8cff, 12, 30);
+scene.add(new THREE.AmbientLight(0xffffff, 1.05));
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7fb0, 0.6));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(3, 7, 6);
 scene.add(sun);
@@ -229,8 +249,10 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   // Keep the whole ring width on narrow phone screens.
-  const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const half = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
   camDist = Math.max(8.2, 2.75 / (half * camera.aspect));
+  scene.fog.near = camDist * 1.05;
+  scene.fog.far = camDist * 2.7;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -297,6 +319,29 @@ const blob = new THREE.Mesh(new THREE.CircleGeometry(C.BALL_R * 1.05, 24), shado
 blob.rotation.x = -Math.PI / 2;
 scene.add(blob);
 
+// A soft round dot, for the ball glow and the background sparkles.
+function makeDotTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.5)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const dotTex = makeDotTexture();
+const glowMat = new THREE.SpriteMaterial({ map: dotTex, color: 0xff3d6e, transparent: true, opacity: 0.35, depthWrite: false, fog: false });
+const glow = new THREE.Sprite(glowMat);
+glow.scale.setScalar(C.BALL_R * 5);
+scene.add(glow);
+
+const rippleGeo = new THREE.RingGeometry(0.8, 1, 48);
+rippleGeo.rotateX(-Math.PI / 2);
 const splatGeo = new THREE.CircleGeometry(0.2, 18);
 splatGeo.rotateX(-Math.PI / 2);
 const trailGeo = new THREE.SphereGeometry(C.BALL_R * 0.8, 10, 8);
@@ -311,8 +356,11 @@ function disposeLevel() {
   level.rings.forEach((g) => { if (g) scene.remove(g); });
   level.geos.forEach((g) => g.dispose());
   level.ringMats.forEach((m) => m.dispose());
+  hot = null;
   level.blackMat.dispose();
+  level.hotMat.dispose();
   level.splatMat.dispose();
+  scene.remove(level.sparkles); level.sparkles.geometry.dispose(); level.sparkles.material.dispose();
   scene.remove(level.pole); level.pole.geometry.dispose(); level.pole.material.dispose();
   scene.remove(level.base); level.base.geometry.dispose(); level.base.material.dispose();
   level = null;
@@ -332,7 +380,9 @@ function buildLevel(def) {
   disposeLevel();
   const pal = PALETTES[def.palette % PALETTES.length];
   const geos = buildSegmentGeometries(def);
-  const blackMat = new THREE.MeshPhongMaterial({ color: pal.black, shininess: 110, specular: 0x8888aa });
+  const blackMat = new THREE.MeshPhongMaterial({ color: pal.black, shininess: 120, specular: 0x9a9ac0 });
+  // The black segment under a held ball turns red-hot: let go now.
+  const hotMat = new THREE.MeshPhongMaterial({ color: 0x5a0a16, emissive: 0xff1030, shininess: 120, specular: 0xffffff });
   const ringMats = [];
   const rings = [];
   for (let i = 0; i < def.count; i++) {
@@ -371,15 +421,36 @@ function buildLevel(def) {
   });
   ballMat.color.set(pal.ball);
   ballMat.emissive.set(0x000000);
+  glowMat.color.set(pal.ball);
+  scene.fog.color.set(pal.bg[1]);
+  const sparkles = buildSparkles(poleTop, bottom);
   document.documentElement.style.setProperty('--bg1', pal.bg[0]);
   document.documentElement.style.setProperty('--bg2', pal.bg[1]);
   document.documentElement.style.setProperty('--accent', pal.ball);
   tgColors(pal);
-  level = { def, pal, geos, rings, ringMats, blackMat, splatMat, pole, base };
+  level = { def, pal, geos, rings, ringMats, blackMat, hotMat, splatMat, pole, base, sparkles };
 }
 
 // ---------- effects ----------
 const flying = [];   // shards, bits, trail, confetti: { obj, v, w, life, max, g, fade, mat }
+
+// Soft dots behind the tower. They slide past when the ball smashes down: a sense of speed.
+function buildSparkles(top, bottom) {
+  const lo = bottom - 8, hi = top + 4;
+  const n = Math.round((hi - lo) * 4);
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = (Math.random() - 0.5) * 16;
+    pos[i * 3 + 1] = lo + Math.random() * (hi - lo);
+    pos[i * 3 + 2] = -2.5 - Math.random() * 9;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ map: dotTex, size: 0.24, transparent: true, opacity: 0.6, depthWrite: false, fog: false });
+  const pts = new THREE.Points(geo, mat);
+  scene.add(pts);
+  return pts;
+}
 
 function addFlying(obj, o) {
   scene.add(obj);
@@ -400,11 +471,14 @@ function breakRing(i, onFire) {
     m.material = mat;
     scene.attach(m);
     const mid = (m.userData.k + 0.5) * TAU / level.def.segCount + g.rotation.y;
+    // Shards fly out to the sides and down, never up into the camera:
+    // they must not hide the ball or the next rings.
     const dir = new THREE.Vector3(Math.sin(mid), 0, Math.cos(mid));
-    const v = dir.multiplyScalar(2.6 + Math.random() * 2.2);
-    v.y = 1.2 + Math.random() * 2.4;
+    if (dir.z > 0) { dir.x += (dir.x < 0 ? -1 : 1) * dir.z; dir.z *= 0.3; dir.normalize(); }
+    const v = dir.multiplyScalar(3.4 + Math.random() * 2.2);
+    v.y = 0.2 + Math.random() * 0.9;
     const w = new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 9);
-    addFlying(m, { v, w, max: 0.6 + Math.random() * 0.2, g: 14, mat });
+    addFlying(m, { v, w, max: 0.42 + Math.random() * 0.12, g: 16, mat, shrink: true });
   });
   scene.remove(g);
 }
@@ -433,12 +507,23 @@ function burstBall() {
   }
 }
 
-function trailPuff() {
-  const mat = new THREE.MeshBasicMaterial({ color: Math.random() < 0.5 ? 0xff7a00 : 0xffc400, transparent: true, opacity: 0.85, depthWrite: false });
+function trailPuff(color, op) {
+  const mat = new THREE.MeshBasicMaterial({ color: color || (Math.random() < 0.5 ? 0xff7a00 : 0xffc400), transparent: true, opacity: op || 0.85, depthWrite: false });
   const m = new THREE.Mesh(trailGeo, mat);
   m.position.copy(ball.position);
   m.position.x += (Math.random() - 0.5) * 0.12;
-  addFlying(m, { v: new THREE.Vector3(0, 1.4, 0), max: 0.28, g: 0, mat, shrink: true });
+  addFlying(m, { v: new THREE.Vector3(0, 1.4, 0), max: color ? 0.2 : 0.28, g: 0, mat, op: op || 0.85, shrink: true });
+}
+
+// A flat ring that grows and fades: shockwave of a smash, splash of a bounce.
+function ripple(x, y, z, color, r0, r1, life, op) {
+  const mat = new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3
+  });
+  const m = new THREE.Mesh(rippleGeo, mat);
+  m.position.set(x, y, z);
+  m.scale.setScalar(r0);
+  addFlying(m, { max: life, g: 0, mat, op, grow: [r0, r1] });
 }
 
 function confetti() {
@@ -463,8 +548,9 @@ function updateFlying(dt) {
     f.obj.rotation.y += f.w.y * dt;
     f.obj.rotation.z += f.w.z * dt;
     const k = Math.min(1, f.life / f.max);
-    if (f.fade && f.mat) f.mat.opacity = (f.shrink ? 0.85 : 1) * (1 - k * k);
-    if (f.shrink) f.obj.scale.setScalar(1 - 0.7 * k);
+    if (f.fade && f.mat) f.mat.opacity = (f.op !== undefined ? f.op : 1) * (1 - k * k);
+    if (f.shrink) f.obj.scale.setScalar(1 - 0.6 * k);
+    if (f.grow) f.obj.scale.setScalar(f.grow[0] + (f.grow[1] - f.grow[0]) * (1 - (1 - k) * (1 - k)));
     if (f.life >= f.max) {
       scene.remove(f.obj);
       if (f.mat) f.mat.dispose();
@@ -479,15 +565,34 @@ const barEl = $('#bar');
 const meterEl = $('#meter');
 const meterFill = $('#meterFill');
 const hintEl = $('#hint');
+const comboEl = $('#combo');
+const comboNum = $('#comboNum');
+const popEl = $('#pop');
+const dangerEl = $('#danger');
 let shownScore = -1;
+let shownCombo = -1;
+
+function bumpClass(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+
+function popText(text) {
+  popEl.textContent = text;
+  bumpClass(popEl, 'show');
+}
 
 function hud() {
   if (!game) return;
   if (game.score !== shownScore) {
     shownScore = game.score;
     scoreEl.textContent = game.score;
-    scoreEl.classList.remove('bump'); void scoreEl.offsetWidth; scoreEl.classList.add('bump');
+    bumpClass(scoreEl, 'bump');
   }
+  const combo = mode === 'play' && game.combo >= 4 ? game.combo : 0;
+  if (combo !== shownCombo) {
+    shownCombo = combo;
+    if (combo) { comboNum.textContent = '×' + combo; bumpClass(comboEl, 'bump'); }
+    comboEl.classList.toggle('on', combo > 0);
+  }
+  dangerEl.classList.toggle('on', mode === 'play' && game.danger > 0);
   barEl.style.width = (E.progress(game) * 100).toFixed(1) + '%';
   meterFill.style.height = (game.meter * 100).toFixed(1) + '%';
   const fire = game.fire && mode === 'play';
@@ -570,6 +675,7 @@ overlay.addEventListener('click', (e) => {
   else if (act === 'hub') goHub();
 });
 
+$('#comboLbl').textContent = T.combo;
 $('#homeBtn').innerHTML = ICON_HOME;
 $('#homeBtn').setAttribute('aria-label', T.games);
 $('#homeBtn').addEventListener('click', goHub);
@@ -592,7 +698,24 @@ let runScore = 0;
 let camY = 0;
 let shake = 0;
 let squash = 0;
+let stretch = 0;
+let kick = 0;
+let fovNow = FOV;
 let trailTimer = 0;
+let hot = null;           // { mesh, mat }: the black segment shown red-hot under a resting ball
+
+function setHot(ring, k) {
+  const g = level && level.rings[ring];
+  const m = g && g.children.find((c) => c.userData.k === k);
+  if (hot && hot.mesh === m) return;
+  clearHot();
+  if (!m) return;
+  hot = { mesh: m, mat: m.material };
+  m.material = level.hotMat;
+}
+function clearHot() {
+  if (hot) { hot.mesh.material = hot.mat; hot = null; }
+}
 
 function startLevel(n, score) {
   const def = E.generateLevel(n);
@@ -605,7 +728,10 @@ function startLevel(n, score) {
   ball.visible = true;
   ball.scale.set(1, 1, 1);
   camY = E.ringTop(0);
-  holding = false;
+  resetInput();
+  squash = 0; stretch = 0; kick = 0;
+  shownCombo = -1;
+  dangerEl.classList.remove('on', 'hit');
   $('#lvA').textContent = n;
   $('#lvB').textContent = n + 1;
   $('#lvB').classList.remove('done');
@@ -617,10 +743,30 @@ function handle(events) {
   for (const ev of events) {
     if (ev.type === 'bounce') {
       squash = 1;
-      addSplat(ev.ring);
-      Sfx.bounce();
+      const y = E.ringTop(ev.ring) + 0.015;
+      if (ev.saved) {
+        clearHot();
+        ripple(0, y, C.BALL_DIST, 0xff2a48, 0.2, 1.0, 0.4, 0.9);
+        ripple(0, y, C.BALL_DIST, 0xffffff, 0.15, 0.7, 0.3, 0.8);
+        popText(T.saved);
+        Sfx.saved();
+        Hap.impact('soft');
+        kick = -0.12;
+      } else {
+        addSplat(ev.ring);
+        ripple(0, y, C.BALL_DIST, ballMat.color.getHex(), 0.16, 0.62, 0.32, 0.75);
+        Sfx.bounce();
+      }
+    } else if (ev.type === 'danger') {
+      squash = 0.5;
+      shake = Math.max(shake, 0.1);
+      Sfx.danger();
+      Hap.impact('rigid');
     } else if (ev.type === 'smash') {
+      clearHot();
       breakRing(ev.ring, ev.fire);
+      ripple(0, E.ringTop(ev.ring) + 0.02, 0, ev.fire ? 0xffa000 : 0xffffff, R_OUT * 0.9, R_OUT * 1.45, 0.28, ev.fire ? 0.7 : 0.45);
+      kick = Math.min(0.16, kick + 0.07);
       Sfx.smash(ev.combo, ev.fire);
       Hap.impact(ev.fire ? 'medium' : 'light');
       hintEl.classList.add('hidden');
@@ -632,7 +778,9 @@ function handle(events) {
     } else if (ev.type === 'die') {
       mode = 'dead';
       ballMat.emissive.set(0x000000);
-      holding = false;
+      resetInput();
+      setHot(ev.ring, ev.seg);
+      bumpClass(dangerEl, 'hit');
       ball.visible = false;
       burstBall();
       shake = 0.35;
@@ -646,7 +794,7 @@ function handle(events) {
     } else if (ev.type === 'win') {
       mode = 'win';
       ballMat.emissive.set(0x000000);
-      holding = false;
+      resetInput();
       squash = 1;
       confetti();
       Sfx.win();
@@ -664,17 +812,67 @@ function handle(events) {
 }
 
 // ---------- input ----------
+// Every finger on the screen counts: the ball smashes while at least one stays down.
+// The loop applies each press and release at the moment it happened, not at the next frame.
+const pointers = new Set();
+let keyDown = false;
+const inputQ = [];        // { t, hold } in performance.now() time
+let simHold = false;      // the hold state the simulation has reached
+let touchEl = null;
+
+function resetInput() {
+  pointers.clear();
+  keyDown = false;
+  holding = false;
+  simHold = false;
+  inputQ.length = 0;
+  hideTouch();
+}
+function syncHold(x, y) {
+  const h = mode === 'play' && (pointers.size > 0 || keyDown);
+  if (h === holding) return;
+  holding = h;
+  inputQ.push({ t: performance.now(), hold: h });
+  if (h) {
+    Hap.tick();
+    Sfx.press();
+    stretch = Math.max(stretch, 0.6);
+    if (x !== undefined) showTouch(x, y);
+  } else hideTouch();
+}
+// A ring under the finger: the press registered.
+function showTouch(x, y) {
+  hideTouch();
+  const el = document.createElement('div');
+  el.className = 'touch';
+  el.style.left = x + 'px';
+  el.style.top = y + 'px';
+  $('#app').appendChild(el);
+  touchEl = el;
+}
+function hideTouch() {
+  if (!touchEl) return;
+  const el = touchEl;
+  touchEl = null;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 260);
+}
 function press(e) {
   if (e && e.cancelable) e.preventDefault();
   Sfx.unlock();
-  if (mode === 'play') holding = true;
+  if (e && e.pointerId !== undefined) pointers.add(e.pointerId); else keyDown = true;
+  syncHold(e && e.clientX, e && e.clientY);
 }
-function release() { holding = false; }
+function release(e) {
+  if (e && e.pointerId !== undefined) pointers.delete(e.pointerId); else keyDown = false;
+  syncHold();
+}
+function releaseAll() { pointers.clear(); keyDown = false; syncHold(); }
 canvas.addEventListener('pointerdown', press);
 window.addEventListener('pointerup', release);
 window.addEventListener('pointercancel', release);
-window.addEventListener('blur', release);
-document.addEventListener('visibilitychange', () => { if (document.hidden) release(); });
+window.addEventListener('blur', releaseAll);
+document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'ArrowDown') {
@@ -684,10 +882,10 @@ window.addEventListener('keydown', (e) => {
       if (b && !e.repeat) b.click();
       return;
     }
-    press();
+    if (!e.repeat) press();
   }
 });
-window.addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'ArrowDown') release(); });
+window.addEventListener('keyup', (e) => { if (e.code === 'Space' || e.code === 'ArrowDown') { keyDown = false; syncHold(); } });
 
 // ---------- loop ----------
 let last = performance.now();
@@ -701,9 +899,16 @@ function frame(now) {
 
   if (mode === 'play' || mode === 'menu') {
     const steps = Math.max(1, Math.ceil(dt / SUB));
-    const h = mode === 'play' && holding;
-    for (let i = 0; i < steps && (mode === 'play' || mode === 'menu'); i++) handle(E.step(game, dt / steps, h));
+    const t0 = now - dt * 1000, stepMs = dt * 1000 / steps;
+    for (let i = 0; i < steps && (mode === 'play' || mode === 'menu'); i++) {
+      const tEnd = t0 + (i + 1) * stepMs;
+      while (inputQ.length && (inputQ[0].t <= tEnd || i === steps - 1)) simHold = inputQ.shift().hold;
+      handle(E.step(game, dt / steps, mode === 'play' && simHold));
+    }
   }
+  if (mode === 'play' && game.danger > 0) setHot(game.top, E.segIndexAt(level.def, game.top, game.t));
+  else if (game.alive) clearHot();
+  if (level.hotMat) level.hotMat.emissive.setRGB(0.6 + 0.4 * Math.sin(now / 30), 0.03, 0.06);
 
   // Rings near the camera turn and show; the rest stay hidden.
   const def = level.def;
@@ -717,11 +922,19 @@ function frame(now) {
     else if (i > to) break;
   }
 
-  // Ball, squash on bounce, blob shadow on the ring below.
-  ball.position.set(0, game.y, C.BALL_DIST);
+  // Ball: squash on bounce, stretch while it smashes down, flat and shaking on black.
+  const danger = mode === 'play' && game.danger > 0;
+  const diving = mode === 'play' && holding && game.vy < -1 && !danger;
+  ball.position.set(danger ? (Math.random() - 0.5) * 0.04 : 0, game.y, C.BALL_DIST);
   squash = Math.max(0, squash - dt * 7);
-  const sq = Math.sin(squash * Math.PI) * 0.28;
-  ball.scale.set(1 + sq * 0.6, 1 - sq, 1 + sq * 0.6);
+  stretch += ((diving ? 1 : 0) - stretch) * Math.min(1, dt * 14);
+  const sq = Math.sin(squash * Math.PI) * 0.28 + (danger ? 0.22 : 0);
+  const st = stretch * 0.2;
+  ball.scale.set(1 + sq * 0.6 - st * 0.5, 1 - sq + st, 1 + sq * 0.6 - st * 0.5);
+  glow.visible = ball.visible;
+  glow.position.copy(ball.position);
+  glowMat.opacity = danger ? 0.75 : 0.3 + 0.25 * stretch;
+  glow.scale.setScalar(C.BALL_R * (danger ? 6 + Math.sin(now / 30) : 4.6 + stretch));
   const topY = E.ringTop(Math.min(game.top, def.count));
   const hgt = Math.max(0, game.y - C.BALL_R - topY);
   blob.visible = ball.visible;
@@ -729,22 +942,36 @@ function frame(now) {
   blob.scale.setScalar(Math.max(0.35, 1 - hgt * 0.5));
   shadowMat.opacity = 0.24 * Math.max(0.3, 1 - hgt * 0.6);
 
+  trailTimer -= dt;
   if (game.fire && mode === 'play') {
     ballMat.emissive.setRGB(0.9, 0.3 + 0.1 * Math.sin(now / 40), 0);
-    trailTimer -= dt;
     if (trailTimer <= 0) { trailTimer = 0.018; trailPuff(); }
+  } else if (danger) {
+    ballMat.emissive.setRGB(0.55 + 0.3 * Math.sin(now / 30), 0, 0.04);
+    glowMat.color.setRGB(1, 0.1, 0.15);
+  } else {
+    ballMat.emissive.setRGB(0, 0, 0);
+    glowMat.color.copy(ballMat.color);
+    if (diving && trailTimer <= 0) { trailTimer = 0.03; trailPuff(ballMat.color.getHex(), 0.35); }
   }
 
   updateFlying(dt);
   hud();
 
-  // Camera follows the top whole ring.
+  // Camera follows the top whole ring, dips on each smash, widens a little while diving.
   camY += (topY - camY) * Math.min(1, dt * 7);
   shake = Math.max(0, shake - dt);
+  kick *= Math.exp(-dt * 12);
   const sx = shake ? (Math.random() - 0.5) * shake * 0.6 : 0;
   const sy = shake ? (Math.random() - 0.5) * shake * 0.6 : 0;
-  camera.position.set(sx, camY + 0.5 + camDist * 0.44 + sy, camDist * 0.9);
-  camera.lookAt(0, camY - 1.9, 0);
+  const fovTo = FOV + 4 * stretch;
+  if (Math.abs(fovTo - fovNow) > 0.01) {
+    fovNow += (fovTo - fovNow) * Math.min(1, dt * 8);
+    camera.fov = fovNow;
+    camera.updateProjectionMatrix();
+  }
+  camera.position.set(sx, camY + 0.5 + camDist * 0.44 + sy - kick, camDist * 0.9);
+  camera.lookAt(0, camY - 1.9 - kick, 0);
   renderer.render(scene, camera);
 }
 
@@ -760,5 +987,5 @@ function boot() {
   });
 }
 
-window.__breakthrough = { get game() { return game; }, get mode() { return mode; }, startLevel, setHold: (v) => { holding = v; } };
+window.__breakthrough = { get game() { return game; }, get mode() { return mode; }, startLevel, setHold: (v) => { keyDown = v; syncHold(); } };
 boot();

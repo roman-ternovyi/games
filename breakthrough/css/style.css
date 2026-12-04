@@ -24,7 +24,8 @@ html, body {
 }
 
 body {
-  background: linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
+  background: radial-gradient(130% 55% at 50% 0%, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, var(--bg1) 0%, var(--bg2) 100%);
   background-color: var(--bg2);
   transition: background 0.6s ease;
 }
@@ -105,6 +106,7 @@ body {
   height: 12px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.35);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, 0.12);
   overflow: hidden;
 }
 .track i {
@@ -113,6 +115,8 @@ body {
   width: 0;
   border-radius: 6px;
   background: var(--accent);
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #fff));
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35);
   transition: width 0.12s linear;
 }
 
@@ -179,6 +183,84 @@ body {
   transition: opacity 0.25s ease;
 }
 #flash.on { opacity: 1; }
+
+/* Combo counter under the score: shows while the smash goes on. */
+#combo {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--safe-top) + 112px);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transform: scale(0.8);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+#combo.on { opacity: 1; transform: scale(1); }
+#combo b {
+  display: block;
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.25), 0 0 14px var(--accent);
+}
+#combo span { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.85; }
+#combo.bump b { animation: bump 0.16s ease-out; }
+
+/* "Close one!" after a late release. */
+#pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 40%;
+  text-align: center;
+  font-size: 34px;
+  font-weight: 900;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.25), 0 0 18px rgba(255, 40, 70, 0.8);
+  pointer-events: none;
+  opacity: 0;
+}
+#pop.show { animation: popText 0.9s ease-out forwards; }
+@keyframes popText {
+  0% { opacity: 0; transform: scale(0.6) translateY(10px); }
+  15% { opacity: 1; transform: scale(1.12); }
+  30% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: translateY(-40px); }
+}
+
+/* Red edges while the ball rests on black: let go now. */
+#danger {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 0 5px rgba(255, 30, 60, 0.95), inset 0 0 70px 30px rgba(200, 0, 30, 0.8);
+}
+#danger.on { opacity: 1; animation: throb 0.12s ease-in-out infinite alternate; }
+#danger.hit { animation: hit 0.6s ease-out forwards; }
+@keyframes throb { from { opacity: 0.7; } to { opacity: 1; } }
+@keyframes hit {
+  0% { opacity: 1; background: rgba(255, 30, 60, 0.35); }
+  100% { opacity: 0; background: rgba(255, 30, 60, 0); }
+}
+
+/* A ring under the finger: the press registered. */
+.touch {
+  position: absolute;
+  width: 86px;
+  height: 86px;
+  margin: -43px 0 0 -43px;
+  border-radius: 50%;
+  pointer-events: none;
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 65%);
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.5);
+  animation: touchIn 0.16s ease-out, touchHold 0.8s ease-in-out 0.16s infinite alternate;
+}
+.touch.out { animation: touchOut 0.25s ease-out forwards; }
+@keyframes touchIn { from { transform: scale(0.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes touchHold { from { transform: scale(1); } to { transform: scale(0.88); } }
+@keyframes touchOut { from { transform: scale(1); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
 
 /* ---------- overlay ---------- */
 #overlay {

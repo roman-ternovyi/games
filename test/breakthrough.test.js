@@ -120,3 +120,71 @@ test('a bot with human reaction time (0.12 s) still wins most levels', () => {
   for (let n = 1; n <= 40; n++) if (E.simulate(n, { limit: 400, react: 0.12 }).won) wins++;
   assert.ok(wins >= 30, `wins ${wins}/40`);
 });
+
+// ---------- grace: time to let go after the ball touches black ----------
+
+// Hold until the ball touches black, keep holding for `late` seconds, then let go.
+function lateRelease(late, dt) {
+  const s = E.createGame(fixedLevel([[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0]]));
+  const events = [];
+  let touchedAt = -1;
+  for (let i = 0; i < 600 && s.alive && !s.won; i++) {
+    const hold = touchedAt < 0 || s.t - touchedAt < late - 1e-9;
+    const ev = E.step(s, dt, hold);
+    events.push(...ev);
+    if (touchedAt < 0 && ev.some((e) => e.type === 'danger')) touchedAt = s.t;
+    if (touchedAt >= 0 && s.t - touchedAt > 0.5) break;
+  }
+  return { s, events, touchedAt };
+}
+
+test('the held ball stops on black and waits for the player to let go', () => {
+  for (const dt of [1 / 60, 1 / 120, 1 / 30]) {
+    const { s, events } = lateRelease(0.1, dt);
+    assert.ok(events.some((e) => e.type === 'danger'), `dt ${dt}: no danger event`);
+    assert.ok(s.alive, `dt ${dt}: letting go 0.1 s late killed the ball`);
+    assert.ok(events.some((e) => e.type === 'bounce' && e.saved), `dt ${dt}: no saved bounce`);
+    assert.equal(s.top, 1, 'the black ring stays whole');
+  }
+});
+
+test('holding on black longer than the grace ends the run', () => {
+  const s = E.createGame(fixedLevel([[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0]]));
+  let touchedAt = -1, diedAt = -1;
+  for (let i = 0; i < 600 && s.alive; i++) {
+    const ev = E.step(s, 1 / 120, true);
+    if (ev.some((e) => e.type === 'danger')) touchedAt = s.t;
+    if (ev.some((e) => e.type === 'die')) diedAt = s.t;
+  }
+  assert.ok(touchedAt > 0 && diedAt > 0);
+  const waited = diedAt - touchedAt;
+  assert.ok(Math.abs(waited - E.C.GRACE) < 0.02, `died ${waited.toFixed(3)} s after touching black`);
+});
+
+test('a coloured segment that turns under the resting ball lets it smash on', () => {
+  // Half black: the ball lands on black, then the turning ring brings colour under it.
+  const d = fixedLevel([[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0]], 1);
+  const a = E.TAU / 4;
+  d.rings[1].offset = -0.02 + a * 0;   // segment 0 under the ball at t = 0
+  const s = E.createGame(d);
+  s.y = E.ringTop(1) + E.C.BALL_R + 0.01;
+  s.top = 1;
+  s.t = 0;
+  // Spin 1 rad/s: the black segment leaves the ball after about 0.02 s, well inside the grace.
+  const ev = run(s, 0.5, true);
+  assert.ok(ev.some((e) => e.type === 'danger'));
+  assert.ok(ev.some((e) => e.type === 'smash' && e.ring === 1), 'the ball should break the ring');
+  assert.ok(s.alive);
+});
+
+test('a bot that lets go 0.1 s late survives with the grace and dies without it', () => {
+  let withGrace = 0, without = 0;
+  for (let n = 1; n <= 40; n++) if (E.simulate(n, { limit: 400, late: 0.1 }).won) withGrace++;
+  const keep = E.C.GRACE;
+  E.C.GRACE = 0;
+  try {
+    for (let n = 1; n <= 40; n++) if (E.simulate(n, { limit: 400, late: 0.1 }).won) without++;
+  } finally { E.C.GRACE = keep; }
+  assert.ok(withGrace >= 38, `with grace: ${withGrace}/40`);
+  assert.ok(without <= 10, `without grace: ${without}/40`);
+});
