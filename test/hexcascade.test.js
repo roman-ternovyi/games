@@ -130,6 +130,28 @@ test('a deferred drop only merges; settle clears after later drops merged too', 
   assert.equal(E.settle(s).filter((e) => e.t === 'clear').length, 0, 'nothing left to clear');
 });
 
+test('tiles pour where the clear does the most good', () => {
+  // equal one-colour runs: the old rule kept them on the dropped cell (2,1),
+  // but only (1,1) touches the two ice blocks
+  const s = game({
+    start: { '1,1': [2, 2, 2, 2, 2] },
+    blocks: { '0,1': { kind: 'ice' }, '0,2': { kind: 'ice' } },
+    tray: [[2, 2, 2, 2, 2], [3], null]
+  });
+  E.place(s, 0, at(2, 1));
+  assert.equal(s.got.ice, 2);
+  assert.deepEqual(s.cells[at(2, 1)].stack, []);
+});
+
+test('ready lists the stacks that wait to clear after a deferred drop', () => {
+  const s = game({ start: { '1,1': [2, 2, 2, 2, 2, 2] }, tray: [[2, 2, 2, 2], [3], null] });
+  assert.deepEqual(E.ready(s), []);
+  E.place(s, 0, at(2, 1), true);
+  assert.deepEqual(E.ready(s), [at(1, 1)]);
+  E.settle(s);
+  assert.deepEqual(E.ready(s), []);
+});
+
 test('a deferred drop that fills the board is not stuck before settle', () => {
   // (c + 3r) % 7 gives touching cells different colours, so nothing merges by itself
   const start = {};
@@ -259,6 +281,22 @@ test('boosters: hammer, swap/move, shuffle', () => {
   E.shuffleTray(u);
   assert.equal(u.tray[1], null, 'an empty slot stays empty');
   assert.ok(u.tray[0] && u.tray[2]);
+});
+
+test('every new set has a stack that merges at once and three different-looking tops', () => {
+  for (let n = 1; n <= 40; n++) {
+    const s = E.newGame(n, { attempt: 1 });
+    for (let k = 0; k < 6 && !s.won && !s.stuck; k++) {
+      // empty the tray with greedy moves, then look at the fresh set
+      while (s.tray.some(Boolean) && !s.won && !s.stuck) { const m = E.botMove(s); if (!m) break; E.place(s, m.slot, m.cell); }
+      if (s.won || s.stuck || !s.tray.every(Boolean)) break;
+      const tops = s.tray.map(E.top);
+      assert.ok(!(tops[0] === tops[1] && tops[1] === tops[2]), `level ${n}: three equal tops`);
+      const near = new Set();
+      E.freeCells(s).forEach((id) => s.adj[id].forEach((x) => { const c = s.cells[x]; if (E.isOpen(c) && c.stack.length) near.add(E.top(c.stack)); }));
+      if (near.size) assert.ok(tops.some((t) => near.has(t)), `level ${n}: no stack merges at once`);
+    }
+  }
 });
 
 test('save and restore keep the game and its random stream', () => {

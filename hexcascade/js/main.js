@@ -294,14 +294,14 @@ const Sfx = {
 };
 
 // ---------- colours and icons ----------
-const COL = ['#ff5a6e', '#ff9f1c', '#ffd23f', '#3ecf6a', '#22c3e6', '#3d6bff', '#a05cff', '#ff7ad9'];
+const COL = ['#ff4d6a', '#ff9838', '#ffd43a', '#4fd67a', '#2fc6d9', '#4a7dff', '#a565f5', '#ff6eb4'];
 function shade(hex, t) {
   const n = parseInt(hex.slice(1), 16);
   const to = t < 0 ? 0 : 255, a = Math.abs(t);
   const ch = (v) => Math.round(v + (to - v) * a);
   return `rgb(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
 }
-const TILE = COL.map((c) => ({ top: c, hi: shade(c, 0.5), mid: shade(c, 0.06), side: shade(c, -0.2), line: shade(c, -0.45) }));
+const TILE = COL.map((c) => ({ top: c, hi: shade(c, 0.55), mid: shade(c, 0.1), side: shade(c, -0.18), rim: shade(c, -0.1), line: shade(c, -0.45) }));
 
 const hexSvg = (fill, stroke) => `<polygon points="6,12 9,6.8 15,6.8 18,12 15,17.2 9,17.2" fill="${fill}" stroke="${stroke || 'none'}" stroke-width="1.2"/>`;
 const ICON = {
@@ -309,9 +309,9 @@ const ICON = {
   menu: '<svg viewBox="0 0 24 24" fill="#fff"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>',
   coin: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#e8a317"/><circle cx="12" cy="11" r="9" fill="#ffcf3f"/><circle cx="12" cy="11" r="6" fill="none" stroke="#e8a317" stroke-width="1.6"/><path d="M12 7.5v7" stroke="#e8a317" stroke-width="2" stroke-linecap="round"/></svg>',
   tiles: '<svg viewBox="0 0 24 24">' +
-    '<polygon points="12,12 7,3.4 17,3.4" fill="#ff5a6e"/><polygon points="12,12 17,3.4 22,12" fill="#ffd23f"/>' +
-    '<polygon points="12,12 22,12 17,20.6" fill="#3ecf6a"/><polygon points="12,12 17,20.6 7,20.6" fill="#22c3e6"/>' +
-    '<polygon points="12,12 7,20.6 2,12" fill="#3d6bff"/><polygon points="12,12 2,12 7,3.4" fill="#a05cff"/>' +
+    '<polygon points="12,12 7,3.4 17,3.4" fill="#ff4d6a"/><polygon points="12,12 17,3.4 22,12" fill="#ffd43a"/>' +
+    '<polygon points="12,12 22,12 17,20.6" fill="#4fd67a"/><polygon points="12,12 17,20.6 7,20.6" fill="#2fc6d9"/>' +
+    '<polygon points="12,12 7,20.6 2,12" fill="#4a7dff"/><polygon points="12,12 2,12 7,3.4" fill="#a565f5"/>' +
     '<polygon points="12,8 15.5,10 15.5,14 12,16 8.5,14 8.5,10" fill="#fff" opacity="0.9"/></svg>',
   gem: '<svg viewBox="0 0 24 24"><polygon points="12,2 20,9 12,22 4,9" fill="#5ee7ff"/><polygon points="12,2 20,9 12,9" fill="#b98cff"/><polygon points="4,9 12,9 12,22" fill="#2fb4e0"/><polygon points="12,2 8,9 12,9" fill="#e6fbff"/></svg>',
   ice: '<svg viewBox="0 0 24 24"><polygon points="2,12 7,3.4 17,3.4 22,12 17,20.6 7,20.6" fill="#bfefff" stroke="#6cc4ec" stroke-width="1.5"/><path d="M8 8l4 4-2 5M12 12l5-2" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
@@ -404,9 +404,9 @@ function cellXY(id) {
 // Every hexagon has rounded corners. RHEX is the outline of a unit hexagon (flat top) as a
 // polyline. It starts at the right-most point and runs through the bottom first, so its
 // first LOW points are the front edge of the shape.
-const RHEX_M = 4;
+const RHEX_M = 6;
 const RHEX = (() => {
-  const rho = 0.24, d = rho / Math.sin(Math.PI / 3), pts = [];
+  const rho = 0.36, d = rho / Math.sin(Math.PI / 3), pts = [];
   for (let i = 0; i < 6; i++) {
     const th = i * Math.PI / 3, cx = (1 - d) * Math.cos(th), cy = (1 - d) * Math.sin(th);
     for (let j = 0; j <= RHEX_M; j++) {
@@ -464,6 +464,32 @@ function label(text, x, y, size, color, stroke) {
   g.fillText(text, x, y);
 }
 
+// The top face of a tile is glossy: light at the back left, full colour in the middle, a
+// little darker at the rim. One gradient per colour and size, made around (0, 0).
+const gradCache = new WeakMap();
+function topFill(k, r) {
+  let m = gradCache.get(g);
+  if (!m) { m = new Map(); gradCache.set(g, m); }
+  const key = k + '|' + r.toFixed(1);
+  let gr = m.get(key);
+  if (!gr) {
+    if (m.size > 160) m.clear();
+    const t = TILE[k];
+    gr = g.createRadialGradient(-r * 0.28, -r * 0.4 * K, r * 0.04, 0, 0, r * 1.12);
+    gr.addColorStop(0, t.hi); gr.addColorStop(0.5, t.top); gr.addColorStop(1, t.rim);
+    m.set(key, gr);
+  }
+  return gr;
+}
+function glossyTop(x, y, r, k) {
+  g.save(); g.translate(x, y); hexPath(0, 0, r); g.fillStyle = topFill(k, r); g.fill(); g.restore();
+  const a0 = g.globalAlpha;
+  g.beginPath(); g.ellipse(x - r * 0.32, y - r * 0.36 * K, r * 0.24, r * 0.1, -0.3, 0, Math.PI * 2);
+  g.fillStyle = '#fff'; g.globalAlpha = a0 * 0.42; g.fill();
+  frontEdge(x, y, r * 0.97); g.strokeStyle = '#fff'; g.globalAlpha = a0 * 0.4; g.lineWidth = Math.max(1, r * 0.05); g.stroke();
+  g.globalAlpha = a0;
+}
+
 // a stack whose bottom tile stands on y (the top face of the plate)
 // Each tile is a rounded chip: a darker side with a light upper lip, so the layers read apart.
 function drawStack(x, y, st, sc, withNum) {
@@ -474,12 +500,8 @@ function drawStack(x, y, st, sc, withNum) {
     bandPath(x, ty, r, h); g.fillStyle = t.side; g.fill();
     bandPath(x, ty, r, h * 0.42); g.fillStyle = t.mid; g.fill();
   }
-  const ty = y - st.length * h, t = TILE[st[st.length - 1]];
-  hexPath(x, ty, r); g.fillStyle = t.top; g.fill();
-  const a0 = g.globalAlpha;
-  hexPath(x, ty - r * 0.05 * K, r * 0.72); g.fillStyle = t.hi; g.globalAlpha = a0 * 0.32; g.fill();
-  frontEdge(x, ty, r * 0.97); g.strokeStyle = '#fff'; g.globalAlpha = a0 * 0.35; g.lineWidth = Math.max(1, r * 0.045); g.stroke();
-  g.globalAlpha = a0;
+  const ty = y - st.length * h;
+  glossyTop(x, ty, r, st[st.length - 1]);
   if (withNum !== false) label(String(E.topRun(st)), x, ty + r * 0.02, r * 0.6);
 }
 
@@ -609,22 +631,112 @@ function drawCell(id, now) {
   if (f) {
     const p = f.t / f.life;
     if (f.kind === 'drop') dy = -Math.sin(p * Math.PI) * R * 0.14;
+    else if (f.kind === 'land') dy = Math.sin(p * Math.PI) * R * 0.05;
     else dx = Math.sin(f.t * 55) * R * 0.06 * (1 - p);
   }
   const hl = (drag && id === snap) || (mode && canTarget(id) && Math.sin(now / 180) > -0.2);
   drawPlate(x, y, c.moss, hl, id === swapFrom);
   if (c.lock) drawLock(c.lock, x, y);
   else if (c.block) drawBlock(c.block, x + dx, y, now);
-  else if (c.stack.length) drawStack(x + dx, y + dy, c.stack, 1);
+  else if (c.stack.length) { drawStack(x + dx, y + dy, c.stack, 1); glowTop(id, c, x + dx, y + dy, now); }
   if (drag && id === snap && V.tray[drag.slot]) {
     g.globalAlpha = 0.38;
     drawStack(x, y - c.stack.length * TH, V.tray[drag.slot], 1, false);
     g.globalAlpha = 1;
   }
-  if (c.gem) {
-    const bob = Math.sin(now / 300 + id) * R * 0.04;
-    drawGem(x, y + R * 0.38 * K + bob, R * 0.2);
+}
+
+// A stack that waits to clear pulses gold. While the player holds a stack over a cell, the
+// stacks next to it with the same top colour glow: they are the ones that will pour.
+function glowTop(id, c, x, y, now) {
+  let a = 0, col = '#fff';
+  if (E.topRun(c.stack) >= E.CLEAR) { a = 0.6 + 0.4 * Math.sin(now / 100); col = '#fff3a0'; }
+  else if (drag && snap >= 0 && id !== snap && V.tray[drag.slot] && S.adj[snap].indexOf(id) >= 0 &&
+    E.top(c.stack) === E.top(V.tray[drag.slot])) a = 0.55 + 0.35 * Math.sin(now / 140);
+  if (a <= 0) return;
+  const a0 = g.globalAlpha;
+  g.globalAlpha = a0 * a;
+  hexPath(x, y - c.stack.length * TH, R * 0.9); g.strokeStyle = col; g.lineWidth = Math.max(2, R * 0.09); g.stroke();
+  g.globalAlpha = a0;
+}
+
+// Crystals float above their cell: over the stack, the lock or the block. They rise while
+// the stack under them grows, so a stack never hides them.
+const gemLift = {};
+function drawGems(now) {
+  for (const id of order) {
+    const c = V.cells[id];
+    if (!c.gem) { delete gemLift[id]; continue; }
+    const [x, y] = cellXY(id);
+    const base = c.lock ? R * 0.42 : c.block ? R * 0.52 : c.stack.length * TH;
+    const cur = gemLift[id] === undefined ? base : gemLift[id] + (base - gemLift[id]) * 0.25;
+    gemLift[id] = cur;
+    const bob = Math.sin(now / 320 + id) * R * 0.06, s = R * 0.24;
+    if (!c.stack.length) {
+      g.beginPath(); g.ellipse(x, y - cur, s * (0.95 - bob / R), s * 0.5 * K, 0, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(18,40,110,0.22)'; g.fill();
+    }
+    drawGem(x, y - cur - gemGap(c) + bob, s);
   }
+}
+// over a stack the crystal floats above its number
+const gemGap = (c) => (c.stack.length ? R * 0.86 : R * 0.46);
+function gemY(id) { const [, y] = cellXY(id); return y - (gemLift[id] || 0) - gemGap(V.cells[id]); }
+
+// A tile flies to its new stack in an arc and turns over once: it turns about the line across
+// its path, so its face rolls toward the target, like a page. The chip is a real rounded prism
+// that is turned in 3D and drawn with the board's own view (x right, z to the viewer, y up).
+const HY = Math.sqrt(1 - K * K);              // how tall a unit of height looks
+const VIEW = [0, K, HY];                       // toward the viewer
+const LIGHT = (() => { const v = [-0.35, 1, 0.55], n = Math.hypot(...v); return v.map((a) => a / n); })();
+const SIDE_N = RHEX.map((p, i) => {
+  const q = RHEX[(i + 1) % RHEX.length], nx = q[1] - p[1], nz = -(q[0] - p[0]), n = Math.hypot(nx, nz) || 1;
+  return [nx / n, nz / n];
+});
+function drawFlyer(f) {
+  const q = Math.min(1, f.t / f.dur);
+  const e = q < 0.5 ? 4 * q * q * q : 1 - Math.pow(-2 * q + 2, 3) / 2;
+  const lift = Math.sin(q * Math.PI);
+  const cx = f.x0 + (f.x1 - f.x0) * e, gy = f.y0 + (f.y1 - f.y0) * e;
+  const sc = 1 + 0.12 * lift, r = R * 0.86 * sc, hh = TH / HY / 2 * sc;
+  const cy = gy - lift * f.arc + TH / 2;
+  // a soft shadow below the flight
+  g.beginPath(); g.ellipse(cx, gy + TH, r * (0.7 - 0.3 * lift), r * K * (0.7 - 0.3 * lift), 0, 0, Math.PI * 2);
+  g.fillStyle = `rgba(18,40,110,${0.08 * (1 - 0.7 * lift)})`; g.fill();
+  let dx = f.x1 - f.x0, dz = (f.y1 - f.y0) / K;
+  const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+  const ax = dz, az = -dx, phi = Math.PI * e, co = Math.cos(phi), si = Math.sin(phi);
+  const rot = (X, Y, Z) => {
+    const kp = ax * X + az * Z;
+    return [X * co - az * Y * si + ax * kp * (1 - co), Y * co + (az * X - ax * Z) * si, Z * co + ax * Y * si + az * kp * (1 - co)];
+  };
+  const sx = (p) => cx + p[0], sy = (p) => cy + p[2] * K - p[1] * HY;
+  const top = [], bot = [];
+  for (const p of RHEX) { top.push(rot(p[0] * r, hh, p[1] * r)); bot.push(rot(p[0] * r, -hh, p[1] * r)); }
+  const t = TILE[f.k], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  // sides that face the viewer, in two shades
+  for (const lit of [false, true]) {
+    g.beginPath();
+    for (let i = 0; i < RHEX.length; i++) {
+      const n = rot(SIDE_N[i][0], 0, SIDE_N[i][1]);
+      if (dot(n, VIEW) <= 0 || (dot(n, LIGHT) > 0.25) !== lit) continue;
+      const j = (i + 1) % RHEX.length;
+      g.moveTo(sx(top[i]), sy(top[i])); g.lineTo(sx(top[j]), sy(top[j]));
+      g.lineTo(sx(bot[j]), sy(bot[j])); g.lineTo(sx(bot[i]), sy(bot[i])); g.closePath();
+    }
+    g.fillStyle = lit ? t.mid : t.side; g.fill();
+  }
+  // the face that looks at the viewer, lit by how it faces the light
+  const up = rot(0, 1, 0), face = dot(up, VIEW) > 0 ? top : bot, n = face === top ? up : up.map((a) => -a);
+  g.beginPath();
+  face.forEach((p, i) => (i ? g.lineTo(sx(p), sy(p)) : g.moveTo(sx(p), sy(p))));
+  g.closePath();
+  g.fillStyle = t.top; g.fill();
+  const l = dot(n, LIGHT), a0 = g.globalAlpha;
+  g.fillStyle = l > 0.8 ? '#fff' : '#000';
+  g.globalAlpha = a0 * (l > 0.8 ? (l - 0.8) * 1.2 : Math.min(0.35, (0.8 - l) * 0.4));
+  g.fill();
+  g.globalAlpha = a0;
 }
 
 function drawTray() {
@@ -660,6 +772,12 @@ function jag(x0, y0, x1, y1) {
   return pts;
 }
 function drawFx() {
+  // a cleared stack melts from the top: tiles that wait for their pop stay solid
+  for (const p of fx.pops) {
+    if (p.t >= 0) continue;
+    bandPath(p.x, p.y, R * 0.86, TH); g.fillStyle = TILE[p.k].side; g.fill();
+    glossyTop(p.x, p.y, R * 0.86, p.k);
+  }
   for (const p of fx.pops) {
     if (p.t < 0) continue;
     const q = p.t / p.life;
@@ -667,16 +785,7 @@ function drawFx() {
     hexPath(p.x, p.y - q * R * 0.3, R * 0.84 * (1 + q * 0.5)); g.fillStyle = TILE[p.k].hi; g.fill();
   }
   g.globalAlpha = 1;
-  for (const f of fx.flyers) {
-    const q = Math.min(1, f.t / f.dur), e = q < 0.5 ? 2 * q * q : 1 - Math.pow(-2 * q + 2, 2) / 2;
-    const x = f.x0 + (f.x1 - f.x0) * e;
-    const y = f.y0 + (f.y1 - f.y0) * e - Math.sin(q * Math.PI) * R * 1.1;
-    // the chip turns over in flight: its face squashes to an edge and opens again
-    const flip = Math.abs(Math.cos(q * Math.PI));
-    const t = TILE[f.k], kk = K * Math.max(0.1, flip);
-    bandPath(x, y, R * 0.86, TH, kk); g.fillStyle = t.side; g.fill();
-    hexPath(x, y, R * 0.86, kk); g.fillStyle = flip > 0.35 ? t.top : t.mid; g.fill();
-  }
+  for (const f of fx.flyers) drawFlyer(f);
   for (const it of fx.items) {
     const q = Math.min(1, it.t / it.dur), e = 1 - Math.pow(1 - q, 2);
     const x = it.x0 + (it.x1 - it.x0) * e, y = it.y0 + (it.y1 - it.y0) * e - Math.sin(q * Math.PI) * R * 1.5;
@@ -715,6 +824,7 @@ function draw(now) {
   g.clearRect(0, 0, W, H);
   if (!S || !V) return;
   for (const id of order) drawCell(id, now);
+  drawGems(now);
   drawFx();
   drawTray();
   if (drag && V.tray[drag.slot]) drawStack(drag.x, drag.y - R * 1.3, V.tray[drag.slot], 1);
@@ -736,7 +846,7 @@ function burst(x, y, color, n, opts) {
 function floatText(x, y, text, c, size, stroke, life) {
   fx.texts.push({ x, y, text, c: c || '#fff', size, stroke, t: 0, life: life || 0.9 });
 }
-function bump(id, kind) { cellFx[id] = { kind: kind || 'drop', t: 0, life: kind === 'shake' ? 0.35 : 0.2 }; }
+function bump(id, kind) { cellFx[id] = { kind: kind || 'drop', t: 0, life: kind === 'shake' ? 0.35 : kind === 'land' ? 0.12 : 0.2 }; }
 function domCenter(el) {
   const r = el.getBoundingClientRect(), a = $('#app').getBoundingClientRect();
   return [r.left + r.width / 2 - a.left, r.top + r.height / 2 - a.top];
@@ -804,18 +914,20 @@ const PLAY = {
     const from = V.cells[e.from], to = V.cells[e.to];
     const [x0, y0] = cellXY(e.from), [x1, y1] = cellXY(e.to);
     const seq = ++moveSeq;
+    const dist = Math.hypot(x1 - x0, y1 - y0), dur = 0.27 + Math.min(0.12, dist / R * 0.02);
     for (let i = 0; i < e.n; i++) {
       from.stack.pop();
       const i0 = from.stack.length;
       const i1 = to.stack.length + (pending[e.to] || 0);
       pending[e.to] = (pending[e.to] || 0) + 1;
+      const ya = y0 - (i0 + 1) * TH, yb = y1 - (i1 + 1) * TH;
       fx.flyers.push({
-        seq, k: e.color, x0, y0: y0 - (i0 + 1) * TH, x1, y1: y1 - (i1 + 1) * TH, t: 0, dur: 0.24,
-        land: () => { to.stack.push(e.color); pending[e.to]--; Sfx.tick(i1); }
+        seq, k: e.color, x0, y0: ya, x1, y1: yb, t: 0, dur, arc: R * 0.5 + dist * 0.3 + Math.max(0, ya - yb) * 0.5,
+        land: () => { to.stack.push(e.color); pending[e.to]--; bump(e.to, 'land'); Sfx.tick(i1); }
       });
-      await wait(e.n > 8 ? 30 : 42);
+      await wait(e.n > 8 ? 34 : 46);
     }
-    await wait(250);
+    await wait(dur * 1000 + 30);
     fx.flyers = fx.flyers.filter((f) => f.seq !== seq);
     pending[e.to] = 0;
     V.cells[e.from].stack = e.a.slice();
@@ -826,7 +938,7 @@ const PLAY = {
     const c = V.cells[e.cell];
     const [x, y] = cellXY(e.cell);
     const len = c.stack.length;
-    for (let j = 0; j < e.n; j++) fx.pops.push({ k: e.color, x, y: y - (len - j) * TH, t: -j * 0.02, life: 0.3 });
+    for (let j = e.n - 1; j >= 0; j--) fx.pops.push({ k: e.color, x, y: y - (len - j) * TH, t: -j * 0.024, life: 0.3 });
     c.stack = e.after.slice();
     burst(x, y - len * TH * 0.6, [COL[e.color], TILE[e.color].hi, '#fff'], 22);
     shown.tiles += e.n;
@@ -841,9 +953,9 @@ const PLAY = {
     await wait(e.t === 'strike' ? 200 : 300);
   },
   gem(e) {
+    const [x] = cellXY(e.cell), y = gemY(e.cell);
     V.cells[e.cell].gem = false;
-    const [x, y] = cellXY(e.cell);
-    flyItem('gem', x, y + R * 0.3, $('#g-gem'), () => { shown.gem = Math.min(S.got.gem, shown.gem + 1); updateGoals(); Sfx.coin(); });
+    flyItem('gem', x, y, $('#g-gem'), () => { shown.gem = Math.min(S.got.gem, shown.gem + 1); updateGoals(); Sfx.coin(); });
     return wait(60);
   },
   moss(e) {
@@ -931,6 +1043,21 @@ const PLAY = {
 PLAY.strike = PLAY.clear;
 PLAY.pause = (e) => wait(e.ms);
 
+// When every pour has played and a stack is ready to clear, the board holds a moment: the
+// player can still drop a stack that joins the ready one. A drop during the hold plays first,
+// then the board holds again. The hold waits a bit longer while the player drags a stack.
+const HOLD_MS = 480, HOLD_DRAG_MS = 1500;
+function hold() {
+  return new Promise((res) => {
+    const t0 = performance.now();
+    (function tick() {
+      const el = performance.now() - t0;
+      if (queue.length || el >= HOLD_MS + (drag ? HOLD_DRAG_MS : 0)) res();
+      else setTimeout(tick, 30);
+    })();
+  });
+}
+
 // The player may drop the next stack while the board still plays earlier events: the dropped
 // stack and a new tray show at once, the pours play in order. A drop only merges (E.place with
 // defer); nothing clears until every queued pour has played, then E.settle() clears what is
@@ -962,6 +1089,11 @@ async function pump() {
       }
     }
     // every pour is on screen now, also those of drops made during the animation
+    if (E.ready(S).length) {
+      speed = 1;
+      await hold();
+      if (queue.length) continue;
+    }
     const more = E.settle(S);
     if (!more.some((e) => e.t !== 'win' && e.t !== 'stuck')) break;
     queue.push(more);
