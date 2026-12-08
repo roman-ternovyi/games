@@ -103,6 +103,49 @@ test('two clears in one move count as a combo', () => {
   assert.equal(s.bestCombo, 2);
 });
 
+test('no stack clears while a merge can still happen', () => {
+  // the drop pours four 2s into (1,1) (ten now); its revealed 1 must still join (3,1) first
+  const s = game({ start: { '1,1': [2, 2, 2, 2, 2, 2], '3,1': [1, 1, 1] }, tray: [[1, 2, 2, 2, 2], [3], null] });
+  const ev = E.place(s, 0, at(2, 1));
+  assert.deepEqual(ev.filter((e) => e.t === 'move' || e.t === 'clear').map((e) => e.t), ['move', 'move', 'clear']);
+  assert.deepEqual(s.cells[at(3, 1)].stack, [1, 1, 1, 1]);
+  assert.equal(s.got.tiles, 10);
+});
+
+test('a deferred drop only merges; settle clears after later drops merged too', () => {
+  const s = game({ start: { '1,1': [2, 2, 2, 2, 2, 2], '3,3': [4, 4, 4] }, tray: [[2, 2, 2, 2], [4, 4], [3]] });
+  const a = E.place(s, 0, at(2, 1), true);
+  assert.ok(a.some((e) => e.t === 'move'));
+  assert.ok(!a.some((e) => e.t === 'clear'));
+  assert.equal(s.cells[at(1, 1)].stack.length, 10, 'ten wait on the board');
+  // a second drop while the first one still plays
+  const b = E.place(s, 1, at(3, 2), true);
+  assert.ok(b.some((e) => e.t === 'move'));
+  assert.ok(!b.some((e) => e.t === 'clear'));
+  assert.deepEqual(s.cells[at(3, 3)].stack, [4, 4, 4, 4, 4]);
+  const c = E.settle(s);
+  assert.equal(c.filter((e) => e.t === 'clear').length, 1);
+  assert.equal(s.got.tiles, 10);
+  assert.deepEqual(s.cells[at(1, 1)].stack, []);
+  assert.equal(E.settle(s).filter((e) => e.t === 'clear').length, 0, 'nothing left to clear');
+});
+
+test('a deferred drop that fills the board is not stuck before settle', () => {
+  // (c + 3r) % 7 gives touching cells different colours, so nothing merges by itself
+  const start = {};
+  for (let c = 0; c < 5; c++) for (let r = 0; r < 5; r++) start[`${c},${r}`] = [(c + 3 * r) % 7];
+  delete start['2,1'];
+  start['1,1'] = [2, 2, 2, 2, 2, 2];
+  start['2,0'] = [5];
+  const s = game({ start, tray: [[4, 2, 2, 2, 2], [3], null] });
+  E.place(s, 0, at(2, 1), true);
+  assert.equal(E.freeCells(s).length, 0);
+  assert.equal(s.stuck, false);
+  E.settle(s);
+  assert.deepEqual(E.freeCells(s), [at(1, 1)]);
+  assert.equal(s.stuck, false);
+});
+
 test('a clear breaks ice next to it, hits crates, opens chests, collects crystals', () => {
   const s = game({
     start: { '1,1': [2, 2, 2, 2, 2, 2] },

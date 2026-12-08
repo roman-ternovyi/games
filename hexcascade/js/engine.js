@@ -519,7 +519,8 @@
     });
   }
 
-  function resolve(s, start, ev) {
+  // Merge until no two touching open stacks share a top colour. Nothing clears here.
+  function mergeAll(s, start, ev) {
     var queue = [], inQ = {};
     function push(id) { if (!inQ[id]) { inQ[id] = 1; queue.push(id); } }
     start.forEach(push);
@@ -530,13 +531,30 @@
       var cell = s.cells[id];
       if (!isOpen(cell) || !cell.stack.length) continue;
       var list = cluster(s, id);
-      if (list.length > 1) {
-        var order = gather(s, list, id, ev);
-        order.forEach(push);
-      } else if (topRun(cell.stack) >= CLEAR) {
-        clearAt(s, id, ev, push, false);
-      }
+      if (list.length > 1) gather(s, list, id, ev).forEach(push);
     }
+  }
+
+  // A stack with CLEAR or more of one colour on top goes only when no merge is left on the
+  // board. Its clears can reveal colours and free blocked cells; the merges that follow
+  // finish before the next clears.
+  function settleBoard(s, ev) {
+    for (var guard = 0; guard < 1000; guard++) {
+      var ready = s.cells.filter(function (c) { return isOpen(c) && topRun(c.stack) >= CLEAR; });
+      if (!ready.length) return;
+      var touched = [], seen = {};
+      var push = function (id) { if (!seen[id]) { seen[id] = 1; touched.push(id); } };
+      ready.forEach(function (c) {
+        // a lightning strike from an earlier clear may have taken this top already
+        if (isOpen(c) && topRun(c.stack) >= CLEAR) clearAt(s, c.id, ev, push, false);
+      });
+      mergeAll(s, touched, ev);
+    }
+  }
+
+  function resolve(s, start, ev, defer) {
+    mergeAll(s, start, ev);
+    if (!defer) settleBoard(s, ev);
   }
 
   function isWon(s) {
@@ -551,7 +569,9 @@
   }
 
   // ---------- actions (each returns events, or null if not allowed) ----------
-  function place(s, slot, id) {
+  // defer: only merge now; the caller runs settle() when the board has caught up, so drops
+  // made during the animation also merge before anything clears.
+  function place(s, slot, id, defer) {
     if (s.won || s.stuck) return null;
     var st = s.tray[slot], cell = s.cells[id];
     if (!st || !isFree(cell)) return null;
@@ -560,8 +580,15 @@
     s.tray[slot] = null;
     s.moves++;
     s.combo = 0;
-    resolve(s, [id], ev);
+    resolve(s, [id], ev, defer);
     if (s.tray.every(function (t) { return !t; })) ev.push(deal(s));
+    return defer ? ev : finish(s, ev);
+  }
+
+  // clear what waits after deferred drops; then check win and stuck
+  function settle(s) {
+    var ev = [];
+    if (!s.won) settleBoard(s, ev);
     return finish(s, ev);
   }
 
@@ -683,7 +710,7 @@
     MECH: MECH, GOAL_KEYS: GOAL_KEYS, SHAPES: SHAPES,
     generateLevel: generateLevel, newGame: newGame, cloneState: cloneState,
     serialize: serialize, restore: restore,
-    place: place, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
+    place: place, settle: settle, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
     freeCells: freeCells, remaining: remaining, lockLeft: lockLeft, isOpen: isOpen, isFree: isFree,
     top: top, topRun: topRun, runs: runs, nbrs: nbrs, buildAdj: buildAdj, makeMask: makeMask,
     botMove: botMove, hardness: hardness
