@@ -406,8 +406,31 @@
     }
     return randomStack(s, s.palette, size, segs, topColor);
   }
+  // top colours of open stacks that touch a free cell: a stack with such a top merges at once
+  function nearTops(s) {
+    var out = [];
+    freeCells(s).forEach(function (id) {
+      s.adj[id].forEach(function (x) {
+        var c = s.cells[x];
+        if (isOpen(c) && c.stack.length && out.indexOf(top(c.stack)) < 0) out.push(top(c.stack));
+      });
+    });
+    return out;
+  }
+  // A new set of three. Its three tops are never all the same, and if the board allows it,
+  // at least one stack of the set can merge as soon as it is placed.
   function deal(s) {
     for (var i = 0; i < TRAY; i++) s.tray[i] = makeStack(s);
+    var tops = s.tray.map(top);
+    if (tops[0] === tops[1] && tops[1] === tops[2] && s.palette.length > 1) {
+      var other = s.palette.filter(function (k) { return k !== tops[0]; });
+      s.tray[2] = randomStack(s, s.palette, irnd(s, s.tmin, s.tmax), 1, pick(s, other));
+    }
+    var near = nearTops(s);
+    if (near.length && !s.tray.some(function (t) { return near.indexOf(top(t)) >= 0; })) {
+      var j = irnd(s, 0, TRAY - 1);
+      s.tray[j] = randomStack(s, s.palette, irnd(s, s.tmin, s.tmax), 1, pick(s, near));
+    }
     return { t: 'deal', tray: s.tray.map(function (t) { return t.slice(); }) };
   }
 
@@ -431,13 +454,28 @@
     ev.push({ t: 'move', from: from, to: to, color: k, n: n, a: a.slice(), b: b.slice() });
   }
 
-  // All connected stacks with the same top colour pour into one: a one-colour stack first,
-  // then the longest run, then the cell that started it. Far stacks pour through near ones.
+  // What a clear on this cell would do: items on it, blocks and free crystals next to it.
+  function usefulness(s, id) {
+    var c = s.cells[id], n = (c.moss ? 1 : 0) + (c.gem ? 1 : 0);
+    s.adj[id].forEach(function (x) {
+      var o = s.cells[x];
+      if (o.gem && !o.lock) n++;
+      if (o.block && o.block.kind !== 'stone') n++;
+    });
+    return n;
+  }
+
+  // All connected stacks with the same top colour pour into one. If together they make a
+  // clear, the target is the cell where that clear does the most good. Then: a one-colour
+  // stack, the longest run, the cell that started it. Far stacks pour through near ones.
   function gather(s, list, origin, ev) {
-    var target = list[0], best = -1;
+    var target = list[0], best = -1, total = 0;
+    list.forEach(function (id) { total += topRun(s.cells[id].stack); });
+    var clears = total >= CLEAR;
     list.forEach(function (id) {
       var st = s.cells[id].stack, run = topRun(st);
-      var sc = (run === st.length ? 100000 : 0) + run * 100 + (id === origin ? 50 : 0) - id * 0.01;
+      var sc = (clears ? usefulness(s, id) * 1e6 : 0) +
+        (run === st.length ? 100000 : 0) + run * 100 + (id === origin ? 50 : 0) - id * 0.01;
       if (sc > best) { best = sc; target = id; }
     });
     var inList = {}, parent = {}, order = [target], seen = {};
@@ -585,6 +623,13 @@
     return defer ? ev : finish(s, ev);
   }
 
+  // stacks that wait to clear (after deferred drops)
+  function ready(s) {
+    var out = [];
+    s.cells.forEach(function (c) { if (isOpen(c) && topRun(c.stack) >= CLEAR) out.push(c.id); });
+    return out;
+  }
+
   // clear what waits after deferred drops; then check win and stuck
   function settle(s) {
     var ev = [];
@@ -710,7 +755,7 @@
     MECH: MECH, GOAL_KEYS: GOAL_KEYS, SHAPES: SHAPES,
     generateLevel: generateLevel, newGame: newGame, cloneState: cloneState,
     serialize: serialize, restore: restore,
-    place: place, settle: settle, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
+    place: place, settle: settle, ready: ready, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
     freeCells: freeCells, remaining: remaining, lockLeft: lockLeft, isOpen: isOpen, isFree: isFree,
     top: top, topRun: topRun, runs: runs, nbrs: nbrs, buildAdj: buildAdj, makeMask: makeMask,
     botMove: botMove, hardness: hardness
