@@ -27,7 +27,7 @@ function setupTelegram() {
       $('#homeBtn').classList.add('gone');
     }
   } catch (e) { /* old client */ }
-  try { if (inTG && tgv('6.9')) { tg.setHeaderColor('#2c2178'); tg.setBackgroundColor('#1b1446'); } } catch (e) { /* old client */ }
+  try { if (inTG && tgv('6.9')) { tg.setHeaderColor('#9be4ff'); tg.setBackgroundColor('#52b6f4'); } } catch (e) { /* old client */ }
   try { if (inTG && tgv('7.10')) tg.setBottomBarColor('#0f0b2c'); } catch (e) { /* old client */ }
 }
 
@@ -299,7 +299,7 @@ function shade(hex, t) {
   const ch = (v) => Math.round(v + (to - v) * a);
   return `rgb(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
 }
-const TILE = COL.map((c) => ({ top: c, hi: shade(c, 0.45), side: shade(c, -0.3), line: shade(c, -0.5) }));
+const TILE = COL.map((c) => ({ top: c, hi: shade(c, 0.5), mid: shade(c, 0.06), side: shade(c, -0.2), line: shade(c, -0.45) }));
 
 const hexSvg = (fill, stroke) => `<polygon points="6,12 9,6.8 15,6.8 18,12 15,17.2 9,17.2" fill="${fill}" stroke="${stroke || 'none'}" stroke-width="1.2"/>`;
 const ICON = {
@@ -360,7 +360,7 @@ const TRAY_SC = 0.86;
 function resize() {
   const rect = $('#app').getBoundingClientRect();
   W = rect.width; H = rect.height;
-  DPR = Math.min(2.5, window.devicePixelRatio || 1);
+  DPR = Math.min(3, window.devicePixelRatio || 1);
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   if (S) layout();
 }
@@ -399,34 +399,51 @@ function cellXY(id) {
 }
 
 // ---------- drawing ----------
-function hexPts(x, y, r, k) {
-  const pts = [];
+// Every hexagon has rounded corners. RHEX is the outline of a unit hexagon (flat top) as a
+// polyline. It starts at the right-most point and runs through the bottom first, so its
+// first LOW points are the front edge of the shape.
+const RHEX_M = 4;
+const RHEX = (() => {
+  const rho = 0.24, d = rho / Math.sin(Math.PI / 3), pts = [];
   for (let i = 0; i < 6; i++) {
-    const a = i * Math.PI / 3;
-    pts.push([x + r * Math.cos(a), y + r * Math.sin(a) * k]);
+    const th = i * Math.PI / 3, cx = (1 - d) * Math.cos(th), cy = (1 - d) * Math.sin(th);
+    for (let j = 0; j <= RHEX_M; j++) {
+      const a = th - Math.PI / 6 + (Math.PI / 3) * j / RHEX_M;
+      pts.push([cx + rho * Math.cos(a), cy + rho * Math.sin(a)]);
+    }
   }
-  return pts;
-}
+  return pts.slice(RHEX_M / 2).concat(pts.slice(0, RHEX_M / 2));
+})();
+const LOW = 3 * (RHEX_M + 1) + 1;   // points from the right-most to the left-most point, through the bottom
+
 function hexPath(x, y, r, k) {
-  const p = hexPts(x, y, r, k === undefined ? K : k);
+  if (k === undefined) k = K;
   g.beginPath();
-  g.moveTo(p[0][0], p[0][1]);
-  for (let i = 1; i < 6; i++) g.lineTo(p[i][0], p[i][1]);
+  for (let i = 0; i < RHEX.length; i++) {
+    const p = RHEX[i], px = x + p[0] * r, py = y + p[1] * r * k;
+    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+  }
   g.closePath();
 }
-// the visible side of a hex prism: from the lower half of its top face down by h
-function bandPath(x, y, r, h) {
-  const p = hexPts(x, y, r, K);
+// the visible side of a rounded hex prism: from the front edge of its top face down by h
+function bandPath(x, y, r, h, k) {
+  if (k === undefined) k = K;
   g.beginPath();
-  g.moveTo(p[0][0], p[0][1]);
-  g.lineTo(p[0][0], p[0][1] + h);
-  g.lineTo(p[1][0], p[1][1] + h);
-  g.lineTo(p[2][0], p[2][1] + h);
-  g.lineTo(p[3][0], p[3][1] + h);
-  g.lineTo(p[3][0], p[3][1]);
-  g.lineTo(p[2][0], p[2][1]);
-  g.lineTo(p[1][0], p[1][1]);
+  for (let i = 0; i < LOW; i++) {
+    const p = RHEX[i], px = x + p[0] * r, py = y + p[1] * r * k;
+    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+  }
+  for (let i = LOW - 1; i >= 0; i--) g.lineTo(x + RHEX[i][0] * r, y + RHEX[i][1] * r * k + h);
   g.closePath();
+}
+// the front edge of a face as an open line
+function frontEdge(x, y, r, k) {
+  if (k === undefined) k = K;
+  g.beginPath();
+  for (let i = 0; i < LOW; i++) {
+    const p = RHEX[i], px = x + p[0] * r, py = y + p[1] * r * k;
+    if (i) g.lineTo(px, py); else g.moveTo(px, py);
+  }
 }
 function prism(x, y, r, h, top, side, rim) {
   bandPath(x, y, r, h); g.fillStyle = side; g.fill();
@@ -446,39 +463,46 @@ function label(text, x, y, size, color, stroke) {
 }
 
 // a stack whose bottom tile stands on y (the top face of the plate)
+// Each tile is a rounded chip: a darker side with a light upper lip, so the layers read apart.
 function drawStack(x, y, st, sc, withNum) {
   if (!st || !st.length) return;
-  const r = R * 0.84 * sc, h = TH * sc;
+  const r = R * 0.86 * sc, h = TH * sc;
   for (let i = 0; i < st.length; i++) {
     const ty = y - (i + 1) * h, t = TILE[st[i]];
     bandPath(x, ty, r, h); g.fillStyle = t.side; g.fill();
-    g.strokeStyle = 'rgba(0,0,0,0.16)'; g.lineWidth = 1; g.stroke();
+    bandPath(x, ty, r, h * 0.42); g.fillStyle = t.mid; g.fill();
   }
   const ty = y - st.length * h, t = TILE[st[st.length - 1]];
   hexPath(x, ty, r); g.fillStyle = t.top; g.fill();
   const a0 = g.globalAlpha;
-  hexPath(x, ty - r * 0.05, r * 0.7); g.fillStyle = t.hi; g.globalAlpha = a0 * 0.35; g.fill(); g.globalAlpha = a0;
-  if (withNum !== false) label(String(E.topRun(st)), x, ty + r * 0.02, r * 0.62);
+  hexPath(x, ty - r * 0.05 * K, r * 0.72); g.fillStyle = t.hi; g.globalAlpha = a0 * 0.32; g.fill();
+  frontEdge(x, ty, r * 0.97); g.strokeStyle = '#fff'; g.globalAlpha = a0 * 0.35; g.lineWidth = Math.max(1, r * 0.045); g.stroke();
+  g.globalAlpha = a0;
+  if (withNum !== false) label(String(E.topRun(st)), x, ty + r * 0.02, r * 0.6);
 }
 
+// a frosted glass pillar; its top face is the cell
 function drawPlate(x, y, moss, hl, sel) {
-  const r = R * 0.95;
-  bandPath(x, y, r, R * 0.17); g.fillStyle = 'rgba(8,4,34,0.6)'; g.fill();
+  const r = R * 0.95, ph = R * 0.55;
+  const gr = g.createLinearGradient(0, y, 0, y + r * K + ph);
+  gr.addColorStop(0, 'rgba(232,246,255,0.62)');
+  gr.addColorStop(1, 'rgba(232,246,255,0.04)');
+  bandPath(x, y, r, ph); g.fillStyle = gr; g.fill();
   hexPath(x, y, r);
-  g.fillStyle = moss ? '#2f8f4e' : 'rgba(255,255,255,0.09)';
+  g.fillStyle = moss ? '#43b866' : 'rgba(244,251,255,0.6)';
   g.fill();
   if (moss) {
-    g.fillStyle = '#56c46f';
+    g.fillStyle = '#6fd884';
     [[-0.45, -0.1], [0.4, -0.25], [0.1, 0.35], [-0.15, -0.45], [0.55, 0.2], [-0.5, 0.3]].forEach(([a, b]) => {
       g.beginPath(); g.ellipse(x + a * r, y + b * r * K, r * 0.16, r * 0.09, a * 2, 0, Math.PI * 2); g.fill();
     });
   }
-  g.strokeStyle = hl ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.2)';
-  g.lineWidth = hl ? Math.max(2, R * 0.07) : 1.2;
+  g.strokeStyle = hl ? '#fff' : 'rgba(255,255,255,0.85)';
+  g.lineWidth = hl ? Math.max(2.5, R * 0.08) : Math.max(1.2, R * 0.03);
   hexPath(x, y, r); g.stroke();
-  if (hl) { hexPath(x, y, r); g.fillStyle = 'rgba(255,255,255,0.18)'; g.fill(); }
+  if (hl) { hexPath(x, y, r); g.fillStyle = 'rgba(255,255,255,0.35)'; g.fill(); }
   if (sel) {
-    hexPath(x, y, r * 1.02); g.strokeStyle = '#ffcf3f'; g.lineWidth = Math.max(3, R * 0.1); g.stroke();
+    hexPath(x, y, r * 1.02); g.strokeStyle = '#ffb21c'; g.lineWidth = Math.max(3, R * 0.1); g.stroke();
   }
 }
 
@@ -546,7 +570,7 @@ function lockLeft(lock) {
 }
 function drawLock(lock, x, y) {
   const r = R * 0.9, h = R * 0.4;
-  prism(x, y - h, r, h, 'rgba(200,215,255,0.32)', 'rgba(120,135,220,0.45)', 'rgba(255,255,255,0.65)');
+  prism(x, y - h, r, h, 'rgba(150,190,255,0.55)', 'rgba(90,130,220,0.55)', 'rgba(255,255,255,0.85)');
   const cy = y - h;
   const left = lockLeft(lock);
   drawPadlock(x, cy - R * 0.27, R * 0.17);
@@ -605,9 +629,9 @@ function drawTray() {
   const dim = mode ? 0.35 : 1;
   for (let i = 0; i < 3; i++) {
     const x0 = slotX[i];
-    g.globalAlpha = 0.5 * dim;
-    g.beginPath(); g.ellipse(x0, trayY + R * 0.1, R * 0.95, R * 0.95 * K * 0.75, 0, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fill();
+    g.globalAlpha = dim;
+    g.beginPath(); g.ellipse(x0, trayY + R * 0.12, R * 0.95, R * 0.95 * K * 0.72, 0, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(16,60,150,0.22)'; g.fill();
     g.globalAlpha = 1;
     const st = V.tray[i];
     if (!st || (drag && drag.slot === i) || (back && back.slot === i)) continue;
@@ -645,11 +669,11 @@ function drawFx() {
     const q = Math.min(1, f.t / f.dur), e = q < 0.5 ? 2 * q * q : 1 - Math.pow(-2 * q + 2, 2) / 2;
     const x = f.x0 + (f.x1 - f.x0) * e;
     const y = f.y0 + (f.y1 - f.y0) * e - Math.sin(q * Math.PI) * R * 1.1;
-    const flip = Math.cos(q * Math.PI);
-    const t = TILE[f.k];
-    hexPath(x, y, R * 0.84, K * Math.max(0.12, Math.abs(flip)));
-    g.fillStyle = flip >= 0 ? t.top : t.side; g.fill();
-    g.strokeStyle = t.line; g.lineWidth = 1; g.stroke();
+    // the chip turns over in flight: its face squashes to an edge and opens again
+    const flip = Math.abs(Math.cos(q * Math.PI));
+    const t = TILE[f.k], kk = K * Math.max(0.1, flip);
+    bandPath(x, y, R * 0.86, TH, kk); g.fillStyle = t.side; g.fill();
+    hexPath(x, y, R * 0.86, kk); g.fillStyle = flip > 0.35 ? t.top : t.mid; g.fill();
   }
   for (const it of fx.items) {
     const q = Math.min(1, it.t / it.dur), e = 1 - Math.pow(1 - q, 2);
@@ -729,7 +753,7 @@ function confetti() {
 }
 
 function update(dt) {
-  for (const f of fx.flyers) f.t += dt;
+  for (const f of fx.flyers) f.t += dt * speed;
   for (let i = fx.flyers.length - 1; i >= 0; i--) {
     const f = fx.flyers[i];
     if (f.t >= f.dur) { fx.flyers.splice(i, 1); f.land(); }
@@ -763,7 +787,9 @@ function frame(now) {
 }
 
 // ---------- playing engine events ----------
-const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+// speed > 1 while more actions wait in the queue, so the board catches up with fast play
+let speed = 1;
+const wait = (ms) => new Promise((res) => setTimeout(res, ms / speed));
 
 const PLAY = {
   place(e) {
@@ -815,7 +841,7 @@ const PLAY = {
   gem(e) {
     V.cells[e.cell].gem = false;
     const [x, y] = cellXY(e.cell);
-    flyItem('gem', x, y + R * 0.3, $('#g-gem'), () => { shown.gem++; updateGoals(); Sfx.coin(); });
+    flyItem('gem', x, y + R * 0.3, $('#g-gem'), () => { shown.gem = Math.min(S.got.gem, shown.gem + 1); updateGoals(); Sfx.coin(); });
     return wait(60);
   },
   moss(e) {
@@ -848,7 +874,7 @@ const PLAY = {
     const n = 5;
     for (let i = 0; i < n; i++) {
       setTimeout(() => flyItem('coin', x + (Math.random() - 0.5) * R, y - R * 0.5, $('#coinIc'), () => {
-        shown.coins += Math.round(e.coins / n); updateCoins(); Sfx.coin();
+        shown.coins = Math.min(S.coins, shown.coins + Math.round(e.coins / n)); updateCoins(); Sfx.coin();
       }), i * 70);
     }
     floatText(x, y - R, '+' + e.coins, '#ffcf3f', R * 0.7, '#6b4a00');
@@ -901,15 +927,38 @@ const PLAY = {
   }
 };
 PLAY.strike = PLAY.clear;
+PLAY.pause = (e) => wait(e.ms);
 
-async function run(ev) {
+// The engine state S is final as soon as an action is made. The player may act again while
+// the board still plays earlier events: the dropped stack and a new tray show at once, the
+// rest (pours, clears, items) plays in order. A cell takes a drop only when it is free in S
+// and looks free on the board, so events still in the queue never touch it.
+const queue = [];
+function run(ev) {
   if (!ev) return;
-  busy = true;
+  const rest = [];
   for (const e of ev) {
-    const h = PLAY[e.t];
-    if (h) await h(e);
+    if (e.t === 'place' || e.t === 'deal') PLAY[e.t](e);
+    else rest.push(e);
+  }
+  if (ev[0] && ev[0].t === 'place') rest.unshift({ t: 'pause', ms: 110 });   // the drop lands first
+  queue.push(rest);
+  Save.data.coins = S.coins;
+  if (!S.won) { Save.store(); storeRun(); }
+  if (!busy) pump();
+}
+async function pump() {
+  busy = true;
+  while (queue.length) {
+    const ev = queue.shift();
+    for (const e of ev) {
+      speed = queue.length ? 2.4 : 1;
+      const h = PLAY[e.t];
+      if (h) await h(e);
+    }
   }
   await wait(60);
+  speed = 1;
   syncView();
   busy = false;
   Save.data.coins = S.coins;
@@ -1179,7 +1228,8 @@ function findSnap() {
   const bx = drag.x, by = drag.y - R * 1.3;
   let best = -1, bd = R * 1.25;
   for (const id of order) {
-    if (!E.isFree(S.cells[id])) continue;
+    const v = V.cells[id];
+    if (!E.isFree(S.cells[id]) || v.stack.length || v.lock || v.block) continue;
     const [x, y] = cellXY(id);
     const d = Math.hypot(x - bx, (y - by) * 0.9);
     if (d < bd) { bd = d; best = id; }
@@ -1189,7 +1239,7 @@ function findSnap() {
 let tapStart = null;
 cv.addEventListener('pointerdown', (e) => {
   Sfx.unlock();
-  if (!S || busy || cardOpen() || S.won) return;
+  if (!S || cardOpen() || S.won) return;
   const [x, y] = pointAt(e);
   if (!mode && !S.stuck) {
     const slot = traySlotAt(x, y);
@@ -1201,6 +1251,7 @@ cv.addEventListener('pointerdown', (e) => {
       return;
     }
   }
+  if (busy) return;   // taps on cells wait for the board; drags from the tray do not
   tapStart = { x, y };
 });
 cv.addEventListener('pointermove', (e) => {
@@ -1315,6 +1366,7 @@ async function startLevel() {
   setMode(null);
   hideTutorial();
   drag = null; back = null; snap = -1;
+  queue.length = 0; speed = 1;
   fx.flyers = []; fx.items = []; fx.pops = [];
   const n = Save.data.level;
   LV = E.generateLevel(n);
