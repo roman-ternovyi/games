@@ -31,6 +31,8 @@ function setupTelegram() {
   try { if (inTG && tgv('7.10')) tg.setBottomBarColor('#0f0b2c'); } catch (e) { /* old client */ }
 }
 
+// the browser refuses vibrate() before the first tap and logs an error
+const canBuzz = () => !!navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive);
 const Hap = {
   last: 0,
   impact(style) {
@@ -40,14 +42,14 @@ const Hap = {
     this.last = now;
     try {
       if (inTG && tgv('6.1')) tg.HapticFeedback.impactOccurred(style);
-      else if (navigator.vibrate) navigator.vibrate(style === 'heavy' ? 30 : style === 'medium' ? 14 : 6);
+      else if (canBuzz()) navigator.vibrate(style === 'heavy' ? 30 : style === 'medium' ? 14 : 6);
     } catch (e) { /* no haptics */ }
   },
   notify(type) {
     if (!Save.data.haptics) return;
     try {
       if (inTG && tgv('6.1')) tg.HapticFeedback.notificationOccurred(type);
-      else if (navigator.vibrate) navigator.vibrate(type === 'error' ? [30, 50, 30] : 40);
+      else if (canBuzz()) navigator.vibrate(type === 'error' ? [30, 50, 30] : 40);
     } catch (e) { /* no haptics */ }
   }
 };
@@ -929,10 +931,11 @@ const PLAY = {
 PLAY.strike = PLAY.clear;
 PLAY.pause = (e) => wait(e.ms);
 
-// The engine state S is final as soon as an action is made. The player may act again while
-// the board still plays earlier events: the dropped stack and a new tray show at once, the
-// rest (pours, clears, items) plays in order. A cell takes a drop only when it is free in S
-// and looks free on the board, so events still in the queue never touch it.
+// The player may drop the next stack while the board still plays earlier events: the dropped
+// stack and a new tray show at once, the pours play in order. A drop only merges (E.place with
+// defer); nothing clears until every queued pour has played, then E.settle() clears what is
+// ready and the board plays that too. A cell takes a drop only when it is free in S and looks
+// free on the board, so events still in the queue never touch it.
 const queue = [];
 function run(ev) {
   if (!ev) return;
@@ -949,13 +952,21 @@ function run(ev) {
 }
 async function pump() {
   busy = true;
-  while (queue.length) {
-    const ev = queue.shift();
-    for (const e of ev) {
-      speed = queue.length ? 2.4 : 1;
-      const h = PLAY[e.t];
-      if (h) await h(e);
+  for (;;) {
+    while (queue.length) {
+      const ev = queue.shift();
+      for (const e of ev) {
+        speed = queue.length ? 2.4 : 1;
+        const h = PLAY[e.t];
+        if (h) await h(e);
+      }
     }
+    // every pour is on screen now, also those of drops made during the animation
+    const more = E.settle(S);
+    if (!more.some((e) => e.t !== 'win' && e.t !== 'stuck')) break;
+    queue.push(more);
+    Save.data.coins = S.coins;
+    if (!S.won) { Save.store(); storeRun(); }
   }
   await wait(60);
   speed = 1;
@@ -1269,7 +1280,7 @@ function endDrag(e, cancel) {
   const target = cancel ? -1 : snap;
   snap = -1;
   if (target >= 0) {
-    const ev = E.place(S, d.slot, target);
+    const ev = E.place(S, d.slot, target, true);   // clears come later, in pump()
     if (ev) { V.tray[d.slot] = null; hideTutorial(); run(ev); return; }
   }
   back = { slot: d.slot, x: d.x, y: d.y - R * 1.3, t: 0 };
@@ -1401,7 +1412,8 @@ async function startLevel() {
     if (S.hard) Hap.notify('warning');
   }
   if (n === 1 && !S.moves) showTutorial();
-  if (S.stuck) onStuck();
+  if (S.moves) run([]);   // a saved run can stop between a drop and its clears; pump() settles it
+  else if (S.stuck) onStuck();
 }
 
 // ---------- start ----------
