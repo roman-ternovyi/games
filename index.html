@@ -190,6 +190,9 @@
         var a = document.createElement('a');
         a.className = 'game';
         a.href = g.dir;
+        // GitHub Pages lets the phone keep a page for 10 minutes. A new URL on every tap makes
+        // the WebView load the game page fresh; its ?v=N links then pick up new CSS and JS.
+        a.addEventListener('click', function () { a.href = g.dir + '?t=' + Date.now().toString(36); });
         a.style.setProperty('--c1', g.c1);
         a.style.setProperty('--c2', g.c2);
         a.innerHTML = '<div class="art">' + g.art + '</div>' +
