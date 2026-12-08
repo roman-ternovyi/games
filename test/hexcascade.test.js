@@ -152,6 +152,42 @@ test('ready lists the stacks that wait to clear after a deferred drop', () => {
   assert.deepEqual(E.ready(s), []);
 });
 
+test('step mode: a drop made while moves still play changes where the group goes', () => {
+  // (2,1) is the only cell next to the ice. P alone would pour into the bigger stack A;
+  // with Q dropped before the first move, the group makes 10 and gathers on P instead.
+  const s = game({ start: { '1,1': [2, 2, 2, 2, 2] }, blocks: { '2,0': { kind: 'ice' } }, tray: [[2, 2, 2], [2, 2], [3]] });
+  const a = E.place(s, 0, at(2, 1), 'step');
+  assert.deepEqual(a.map((e) => e.t), ['place']);
+  assert.deepEqual(s.cells[at(2, 1)].stack, [2, 2, 2], 'nothing moves before step()');
+  E.place(s, 1, at(3, 1), 'step');
+  const moves = [];
+  for (let ev = E.step(s); ev.length; ev = E.step(s)) { assert.equal(ev.length, 1); moves.push(ev[0]); }
+  assert.ok(moves.length === 2 && moves.every((e) => e.t === 'move' && e.to === at(2, 1)));
+  assert.equal(s.cells[at(2, 1)].stack.length, 10);
+  E.settle(s);
+  assert.equal(s.got.ice, 1);
+});
+
+test('step mode without new drops ends on the same board as merging at once, chains too', () => {
+  for (let n = 1; n <= 30; n++) {
+    const a = E.newGame(n, { attempt: 2 }), b = E.restore(E.serialize(a));
+    for (let k = 0; k < 12 && !a.won && !a.stuck; k++) {
+      const m = E.botMove(a); if (!m) break;
+      E.place(a, m.slot, m.cell, true); E.settle(a);
+      E.place(b, m.slot, m.cell, 'step');
+      // the play loop: single moves, then one round of clears, until settle reports rest
+      for (let g = 0; g < 500; g++) {
+        const ev = E.step(b);
+        if (ev.length) { assert.equal(ev.length, 1); continue; }
+        const more = E.settle(b, true);
+        assert.ok(more.every((e) => e.t !== 'move'), 'no move is left for settle');
+        if (!more.some((e) => e.t !== 'win' && e.t !== 'stuck')) break;
+      }
+      assert.equal(E.serialize(b).replace(/,"flow":\{[^}]*\}/, ''), E.serialize(a).replace(/,"flow":\{[^}]*\}/, ''), `level ${n} move ${k}`);
+    }
+  }
+});
+
 test('a deferred drop that fills the board is not stuck before settle', () => {
   // (c + 3r) % 7 gives touching cells different colours, so nothing merges by itself
   const start = {};
