@@ -301,7 +301,12 @@ function shade(hex, t) {
   const ch = (v) => Math.round(v + (to - v) * a);
   return `rgb(${ch(n >> 16)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
 }
-const TILE = COL.map((c) => ({ top: c, hi: shade(c, 0.55), mid: shade(c, 0.1), side: shade(c, -0.18), rim: shade(c, -0.1), line: shade(c, -0.45) }));
+// Matte tiles: the top is the colour, a little lighter at the back; the side is darker and
+// darkest at the right, away from the light (upper left, front).
+const TILE = COL.map((c) => ({
+  top: c, hi: shade(c, 0.55), back: shade(c, 0.1), front: shade(c, -0.05),
+  sideL: shade(c, -0.1), side: shade(c, -0.17), sideR: shade(c, -0.36), seam: shade(c, -0.5)
+}));
 
 const hexSvg = (fill, stroke) => `<polygon points="6,12 9,6.8 15,6.8 18,12 15,17.2 9,17.2" fill="${fill}" stroke="${stroke || 'none'}" stroke-width="1.2"/>`;
 const ICON = {
@@ -464,44 +469,55 @@ function label(text, x, y, size, color, stroke) {
   g.fillText(text, x, y);
 }
 
-// The top face of a tile is glossy: light at the back left, full colour in the middle, a
-// little darker at the rim. One gradient per colour and size, made around (0, 0).
+// Gradients are made once per colour and size around (0, 0); the drawing code moves the
+// canvas to the tile. The top gets lighter to the back, the side darker to the right.
 const gradCache = new WeakMap();
-function topFill(k, r) {
+function cachedGrad(key, make) {
   let m = gradCache.get(g);
   if (!m) { m = new Map(); gradCache.set(g, m); }
-  const key = k + '|' + r.toFixed(1);
   let gr = m.get(key);
-  if (!gr) {
-    if (m.size > 160) m.clear();
-    const t = TILE[k];
-    gr = g.createRadialGradient(-r * 0.28, -r * 0.4 * K, r * 0.04, 0, 0, r * 1.12);
-    gr.addColorStop(0, t.hi); gr.addColorStop(0.5, t.top); gr.addColorStop(1, t.rim);
-    m.set(key, gr);
-  }
+  if (!gr) { if (m.size > 240) m.clear(); gr = make(); m.set(key, gr); }
   return gr;
 }
-function glossyTop(x, y, r, k) {
+function topFill(k, r) {
+  return cachedGrad('t' + k + '|' + r.toFixed(1), () => {
+    const t = TILE[k], gr = g.createLinearGradient(0, -r * K, 0, r * K);
+    gr.addColorStop(0, t.back); gr.addColorStop(0.55, t.top); gr.addColorStop(1, t.front);
+    return gr;
+  });
+}
+function sideFill(k, r) {
+  return cachedGrad('s' + k + '|' + r.toFixed(1), () => {
+    const t = TILE[k], gr = g.createLinearGradient(-r, 0, r, 0);
+    gr.addColorStop(0, t.side); gr.addColorStop(0.22, t.sideL); gr.addColorStop(0.6, t.side); gr.addColorStop(1, t.sideR);
+    return gr;
+  });
+}
+function tileTop(x, y, r, k) {
   g.save(); g.translate(x, y); hexPath(0, 0, r); g.fillStyle = topFill(k, r); g.fill(); g.restore();
-  const a0 = g.globalAlpha;
-  g.beginPath(); g.ellipse(x - r * 0.32, y - r * 0.36 * K, r * 0.24, r * 0.1, -0.3, 0, Math.PI * 2);
-  g.fillStyle = '#fff'; g.globalAlpha = a0 * 0.42; g.fill();
-  frontEdge(x, y, r * 0.97); g.strokeStyle = '#fff'; g.globalAlpha = a0 * 0.4; g.lineWidth = Math.max(1, r * 0.05); g.stroke();
-  g.globalAlpha = a0;
+}
+// one tile's side, with a thin seam at its bottom edge
+function tileSide(x, ty, r, h, k) {
+  g.save(); g.translate(x, 0);
+  bandPath(0, ty, r, h); g.fillStyle = sideFill(k, r); g.fill();
+  frontEdge(0, ty + h, r); g.strokeStyle = TILE[k].seam; g.globalAlpha *= 0.45; g.lineWidth = Math.max(1, r * 0.025); g.stroke();
+  g.restore();
+}
+// a soft dark spot on the plate around the foot of a stack
+function contactShadow(x, y, r) {
+  hexPath(x + r * 0.03, y + r * 0.06, r * 1.12); g.fillStyle = 'rgba(16,34,96,0.07)'; g.fill();
+  hexPath(x + r * 0.02, y + r * 0.04, r * 1.03); g.fillStyle = 'rgba(16,34,96,0.1)'; g.fill();
 }
 
 // a stack whose bottom tile stands on y (the top face of the plate)
-// Each tile is a rounded chip: a darker side with a light upper lip, so the layers read apart.
-function drawStack(x, y, st, sc, withNum) {
+// Each tile is a rounded chip: matte top, a side shaded from left to right, thin seams.
+function drawStack(x, y, st, sc, withNum, shadow) {
   if (!st || !st.length) return;
   const r = R * 0.86 * sc, h = TH * sc;
-  for (let i = 0; i < st.length; i++) {
-    const ty = y - (i + 1) * h, t = TILE[st[i]];
-    bandPath(x, ty, r, h); g.fillStyle = t.side; g.fill();
-    bandPath(x, ty, r, h * 0.42); g.fillStyle = t.mid; g.fill();
-  }
+  if (shadow) contactShadow(x, y, r);
+  for (let i = 0; i < st.length; i++) tileSide(x, y - (i + 1) * h, r, h, st[i]);
   const ty = y - st.length * h;
-  glossyTop(x, ty, r, st[st.length - 1]);
+  tileTop(x, ty, r, st[st.length - 1]);
   if (withNum !== false) label(String(E.topRun(st)), x, ty + r * 0.02, r * 0.6);
 }
 
@@ -509,7 +525,7 @@ function drawStack(x, y, st, sc, withNum) {
 function drawPlate(x, y, moss, hl, sel) {
   const r = R * 0.95, ph = R * 0.55;
   const gr = g.createLinearGradient(0, y, 0, y + r * K + ph);
-  gr.addColorStop(0, 'rgba(232,246,255,0.62)');
+  gr.addColorStop(0, 'rgba(232,246,255,0.5)');
   gr.addColorStop(1, 'rgba(232,246,255,0.04)');
   bandPath(x, y, r, ph); g.fillStyle = gr; g.fill();
   hexPath(x, y, r);
@@ -521,7 +537,7 @@ function drawPlate(x, y, moss, hl, sel) {
       g.beginPath(); g.ellipse(x + a * r, y + b * r * K, r * 0.16, r * 0.09, a * 2, 0, Math.PI * 2); g.fill();
     });
   }
-  g.strokeStyle = hl ? '#fff' : 'rgba(255,255,255,0.85)';
+  g.strokeStyle = hl ? '#fff' : 'rgba(255,255,255,0.6)';
   g.lineWidth = hl ? Math.max(2.5, R * 0.08) : Math.max(1.2, R * 0.03);
   hexPath(x, y, r); g.stroke();
   if (hl) { hexPath(x, y, r); g.fillStyle = 'rgba(255,255,255,0.35)'; g.fill(); }
@@ -638,7 +654,7 @@ function drawCell(id, now) {
   drawPlate(x, y, c.moss, hl, id === swapFrom);
   if (c.lock) drawLock(c.lock, x, y);
   else if (c.block) drawBlock(c.block, x + dx, y, now);
-  else if (c.stack.length) { drawStack(x + dx, y + dy, c.stack, 1); glowTop(id, c, x + dx, y + dy, now); }
+  else if (c.stack.length) { drawStack(x + dx, y + dy, c.stack, 1, true, true); glowTop(id, c, x + dx, y + dy, now); }
   if (drag && id === snap && V.tray[drag.slot]) {
     g.globalAlpha = 0.38;
     drawStack(x, y - c.stack.length * TH, V.tray[drag.slot], 1, false);
@@ -724,7 +740,7 @@ function drawFlyer(f) {
       g.moveTo(sx(top[i]), sy(top[i])); g.lineTo(sx(top[j]), sy(top[j]));
       g.lineTo(sx(bot[j]), sy(bot[j])); g.lineTo(sx(bot[i]), sy(bot[i])); g.closePath();
     }
-    g.fillStyle = lit ? t.mid : t.side; g.fill();
+    g.fillStyle = lit ? t.sideL : t.sideR; g.fill();
   }
   // the face that looks at the viewer, lit by how it faces the light
   const up = rot(0, 1, 0), face = dot(up, VIEW) > 0 ? top : bot, n = face === top ? up : up.map((a) => -a);
@@ -734,7 +750,7 @@ function drawFlyer(f) {
   g.fillStyle = t.top; g.fill();
   const l = dot(n, LIGHT), a0 = g.globalAlpha;
   g.fillStyle = l > 0.8 ? '#fff' : '#000';
-  g.globalAlpha = a0 * (l > 0.8 ? (l - 0.8) * 1.2 : Math.min(0.35, (0.8 - l) * 0.4));
+  g.globalAlpha = a0 * (l > 0.8 ? (l - 0.8) * 0.5 : Math.min(0.3, (0.8 - l) * 0.35));
   g.fill();
   g.globalAlpha = a0;
 }
@@ -775,8 +791,8 @@ function drawFx() {
   // a cleared stack melts from the top: tiles that wait for their pop stay solid
   for (const p of fx.pops) {
     if (p.t >= 0) continue;
-    bandPath(p.x, p.y, R * 0.86, TH); g.fillStyle = TILE[p.k].side; g.fill();
-    glossyTop(p.x, p.y, R * 0.86, p.k);
+    tileSide(p.x, p.y, R * 0.86, TH, p.k);
+    tileTop(p.x, p.y, R * 0.86, p.k);
   }
   for (const p of fx.pops) {
     if (p.t < 0) continue;
@@ -908,13 +924,13 @@ const PLAY = {
     V.cells[e.cell].stack = e.stack.slice();
     bump(e.cell, 'drop');
     Sfx.drop(); Hap.impact('light');
-    return wait(110);
+    return wait(80);
   },
   async move(e) {
     const from = V.cells[e.from], to = V.cells[e.to];
     const [x0, y0] = cellXY(e.from), [x1, y1] = cellXY(e.to);
     const seq = ++moveSeq;
-    const dist = Math.hypot(x1 - x0, y1 - y0), dur = 0.27 + Math.min(0.12, dist / R * 0.02);
+    const dist = Math.hypot(x1 - x0, y1 - y0), dur = 0.2 + Math.min(0.09, dist / R * 0.015);
     for (let i = 0; i < e.n; i++) {
       from.stack.pop();
       const i0 = from.stack.length;
@@ -925,9 +941,9 @@ const PLAY = {
         seq, k: e.color, x0, y0: ya, x1, y1: yb, t: 0, dur, arc: R * 0.5 + dist * 0.3 + Math.max(0, ya - yb) * 0.5,
         land: () => { to.stack.push(e.color); pending[e.to]--; bump(e.to, 'land'); Sfx.tick(i1); }
       });
-      await wait(e.n > 8 ? 34 : 46);
+      await wait(e.n > 8 ? 26 : 34);
     }
-    await wait(dur * 1000 + 30);
+    await wait(dur * 1000 + 20);
     fx.flyers = fx.flyers.filter((f) => f.seq !== seq);
     pending[e.to] = 0;
     V.cells[e.from].stack = e.a.slice();
@@ -938,7 +954,7 @@ const PLAY = {
     const c = V.cells[e.cell];
     const [x, y] = cellXY(e.cell);
     const len = c.stack.length;
-    for (let j = e.n - 1; j >= 0; j--) fx.pops.push({ k: e.color, x, y: y - (len - j) * TH, t: -j * 0.024, life: 0.3 });
+    for (let j = e.n - 1; j >= 0; j--) fx.pops.push({ k: e.color, x, y: y - (len - j) * TH, t: -j * 0.018, life: 0.26 });
     c.stack = e.after.slice();
     burst(x, y - len * TH * 0.6, [COL[e.color], TILE[e.color].hi, '#fff'], 22);
     shown.tiles += e.n;
@@ -950,7 +966,7 @@ const PLAY = {
     } else Hap.impact('medium');
     Sfx.clear(e.combo);
     updateGoals();
-    await wait(e.t === 'strike' ? 200 : 300);
+    await wait(e.t === 'strike' ? 170 : 230);
   },
   gem(e) {
     const [x] = cellXY(e.cell), y = gemY(e.cell);
@@ -1046,7 +1062,7 @@ PLAY.pause = (e) => wait(e.ms);
 // When every pour has played and a stack is ready to clear, the board holds a moment: the
 // player can still drop a stack that joins the ready one. A drop during the hold plays first,
 // then the board holds again. The hold waits a bit longer while the player drags a stack.
-const HOLD_MS = 480, HOLD_DRAG_MS = 1500;
+const HOLD_MS = 260, HOLD_DRAG_MS = 450;
 function hold() {
   return new Promise((res) => {
     const t0 = performance.now();
@@ -1059,10 +1075,12 @@ function hold() {
 }
 
 // The player may drop the next stack while the board still plays earlier events: the dropped
-// stack and a new tray show at once, the pours play in order. A drop only merges (E.place with
-// defer); nothing clears until every queued pour has played, then E.settle() clears what is
-// ready and the board plays that too. A cell takes a drop only when it is free in S and looks
-// free on the board, so events still in the queue never touch it.
+// stack and a new tray show at once. A drop does not merge yet (E.place in 'step' mode). The
+// board asks the engine for one pour at a time (E.step) and plays it, so each pour goes where
+// it is best on the board as it is now: a stack dropped meanwhile joins the group and can
+// change the target. When no pour is left, E.settle(S, true) clears what is ready; the pours
+// after the clears play the same way. A cell takes a drop only when it is free in S and looks
+// free on the board.
 const queue = [];
 function run(ev) {
   if (!ev) return;
@@ -1071,7 +1089,7 @@ function run(ev) {
     if (e.t === 'place' || e.t === 'deal') PLAY[e.t](e);
     else rest.push(e);
   }
-  if (ev[0] && ev[0].t === 'place') rest.unshift({ t: 'pause', ms: 110 });   // the drop lands first
+  if (ev[0] && ev[0].t === 'place') rest.unshift({ t: 'pause', ms: 80 });   // the drop lands first
   queue.push(rest);
   Save.data.coins = S.coins;
   if (!S.won) { Save.store(); storeRun(); }
@@ -1088,13 +1106,20 @@ async function pump() {
         if (h) await h(e);
       }
     }
-    // every pour is on screen now, also those of drops made during the animation
+    // the next single pour, chosen on the board as it is now
+    const st = E.step(S);
+    if (st.length) {
+      speed = 1;
+      for (const e of st) await PLAY[e.t](e);
+      continue;
+    }
+    // no pour is left, also for drops made during the animation
     if (E.ready(S).length) {
       speed = 1;
       await hold();
       if (queue.length) continue;
     }
-    const more = E.settle(S);
+    const more = E.settle(S, true);
     if (!more.some((e) => e.t !== 'win' && e.t !== 'stuck')) break;
     queue.push(more);
     Save.data.coins = S.coins;
@@ -1412,7 +1437,7 @@ function endDrag(e, cancel) {
   const target = cancel ? -1 : snap;
   snap = -1;
   if (target >= 0) {
-    const ev = E.place(S, d.slot, target, true);   // clears come later, in pump()
+    const ev = E.place(S, d.slot, target, 'step');   // pours and clears come later, in pump()
     if (ev) { V.tray[d.slot] = null; hideTutorial(); run(ev); return; }
   }
   back = { slot: d.slot, x: d.x, y: d.y - R * 1.3, t: 0 };

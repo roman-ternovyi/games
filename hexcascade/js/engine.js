@@ -350,6 +350,7 @@
       };
     });
     o.tray = s.tray.map(function (t) { return t && t.slice(); });
+    if (s.flow) o.flow = JSON.parse(JSON.stringify(s.flow));
     o.got = Object.assign({}, s.got, { byColor: s.got.byColor.slice() });
     o.palette = s.palette.slice();
     return o;
@@ -468,7 +469,7 @@
   // All connected stacks with the same top colour pour into one. If together they make a
   // clear, the target is the cell where that clear does the most good. Then: a one-colour
   // stack, the longest run, the cell that started it. Far stacks pour through near ones.
-  function gather(s, list, origin, ev) {
+  function gatherPlan(s, list, origin) {
     var target = list[0], best = -1, total = 0;
     list.forEach(function (id) { total += topRun(s.cells[id].stack); });
     var clears = total >= CLEAR;
@@ -486,8 +487,14 @@
         if (inList[x] && !seen[x]) { seen[x] = 1; parent[x] = order[i]; order.push(x); }
       });
     }
-    for (var j = order.length - 1; j > 0; j--) moveRun(s, order[j], parent[order[j]], ev);
-    return order;
+    var moves = [];
+    for (var j = order.length - 1; j > 0; j--) moves.push({ from: order[j], to: parent[order[j]] });
+    return { moves: moves, order: order };
+  }
+  function gather(s, list, origin, ev) {
+    var p = gatherPlan(s, list, origin);
+    p.moves.forEach(function (m) { moveRun(s, m.from, m.to, ev); });
+    return p.order;
   }
 
   function hitBlock(s, id, ev, push) {
@@ -590,6 +597,45 @@
     }
   }
 
+  // ---------- merges one move at a time ----------
+  // In step mode a drop only puts the stack on the board. step() makes the next single move
+  // on the board as it is now. A drop drops the plan of the group being gathered, so a stack
+  // placed while earlier moves still play joins the group and its target is chosen again.
+  // Without new drops, the steps give the same board as mergeAll.
+  function flowOf(s) { if (!s.flow) s.flow = { todo: [], plan: null }; return s.flow; }
+  function todoPush(f, id) { if (f.todo.indexOf(id) < 0) f.todo.push(id); }
+  function replan(f) {
+    if (f.plan) f.plan.order.forEach(function (id) { todoPush(f, id); });
+    f.plan = null;
+  }
+  function canMove(s, m) {
+    var a = s.cells[m.from], b = s.cells[m.to];
+    return isOpen(a) && isOpen(b) && a.stack.length > 0 && b.stack.length > 0 && top(a.stack) === top(b.stack);
+  }
+  function step(s) {
+    var f = flowOf(s), ev = [];
+    for (var guard = 0; guard < 10000; guard++) {
+      var p = f.plan;
+      if (p && p.moves.length) {
+        var m = p.moves.shift();
+        if (!canMove(s, m)) { p.moves.unshift(m); replan(f); continue; }   // the board changed under the plan
+        moveRun(s, m.from, m.to, ev);
+        if (!p.moves.length) replan(f);
+        return ev;
+      }
+      f.plan = null;
+      if (!f.todo.length) return ev;
+      var id = f.todo.shift(), cell = s.cells[id];
+      if (!isOpen(cell) || !cell.stack.length) continue;
+      var list = cluster(s, id);
+      if (list.length > 1) f.plan = gatherPlan(s, list, id);
+    }
+    return ev;
+  }
+  function flush(s, ev) {
+    for (var e = step(s); e.length; e = step(s)) e.forEach(function (x) { ev.push(x); });
+  }
+
   function resolve(s, start, ev, defer) {
     mergeAll(s, start, ev);
     if (!defer) settleBoard(s, ev);
@@ -607,8 +653,10 @@
   }
 
   // ---------- actions (each returns events, or null if not allowed) ----------
-  // defer: only merge now; the caller runs settle() when the board has caught up, so drops
-  // made during the animation also merge before anything clears.
+  // defer: nothing clears now; the caller runs settle() when the board has caught up, so
+  // drops made during the animation also merge before anything clears.
+  //   true   – merge now
+  //   'step' – do not merge either: the caller plays step() by step(), see above
   function place(s, slot, id, defer) {
     if (s.won || s.stuck) return null;
     var st = s.tray[slot], cell = s.cells[id];
@@ -618,8 +666,22 @@
     s.tray[slot] = null;
     s.moves++;
     s.combo = 0;
-    resolve(s, [id], ev, defer);
-    if (s.tray.every(function (t) { return !t; })) ev.push(deal(s));
+    if (defer) {
+      var f = flowOf(s);
+      replan(f);
+      f.todo = [id].concat(f.todo.filter(function (x) { return x !== id; }));
+      if (defer !== 'step') flush(s, ev);
+    } else resolve(s, [id], ev, false);
+    if (s.tray.every(function (t) { return !t; })) {
+      if (defer === 'step') {
+        // deal for the board as it will be after the merges, as the other modes do
+        var view = cloneState(s);
+        flush(view, []);
+        ev.push(deal(view));
+        s.tray = view.tray;
+        s.rs = view.rs;
+      } else ev.push(deal(s));
+    }
     return defer ? ev : finish(s, ev);
   }
 
@@ -630,9 +692,23 @@
     return out;
   }
 
-  // clear what waits after deferred drops; then check win and stuck
-  function settle(s) {
+  // Clear what waits after deferred drops; then check win and stuck.
+  // one: step mode. Clear only the stacks ready now; the merges after the clears wait for
+  // step(). Win and stuck are checked only when no move and no clear is left.
+  function settle(s, one) {
     var ev = [];
+    if (one) {
+      var e = step(s);
+      if (e.length) return e;
+      var list = s.won ? [] : ready(s), f = flowOf(s);
+      list.forEach(function (id) {
+        // a lightning strike from an earlier clear may have taken this top already
+        var c = s.cells[id];
+        if (isOpen(c) && topRun(c.stack) >= CLEAR) clearAt(s, id, ev, function (x) { todoPush(f, x); }, false);
+      });
+      return list.length ? ev : finish(s, ev);
+    }
+    flush(s, ev);
     if (!s.won) settleBoard(s, ev);
     return finish(s, ev);
   }
@@ -755,7 +831,7 @@
     MECH: MECH, GOAL_KEYS: GOAL_KEYS, SHAPES: SHAPES,
     generateLevel: generateLevel, newGame: newGame, cloneState: cloneState,
     serialize: serialize, restore: restore,
-    place: place, settle: settle, ready: ready, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
+    place: place, settle: settle, ready: ready, step: step, hammer: hammer, swap: swap, shuffleTray: shuffleTray, buyLock: buyLock, revive: revive,
     freeCells: freeCells, remaining: remaining, lockLeft: lockLeft, isOpen: isOpen, isFree: isFree,
     top: top, topRun: topRun, runs: runs, nbrs: nbrs, buildAdj: buildAdj, makeMask: makeMask,
     botMove: botMove, hardness: hardness
